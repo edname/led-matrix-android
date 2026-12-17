@@ -288,6 +288,14 @@ class LedLink(ctx: Context, private val listener: Listener) {
         }
     }
 
+    /** Shows a whole new picture (e.g. a colouring-book outline) now. [pixels] are 0xRRGGBB, row by row. */
+    fun sendPicture(pixels: IntArray, w: Int, h: Int) {
+        if (state != State.READY) return
+        synchronized(pending) { pending.clear() }
+        lastDrawAt = System.currentTimeMillis(); interrupted = false
+        worker.execute { send(Loy.drawMode); Loy.picture(pixels, w, h).forEach { send(it) } }
+    }
+
     fun clearScreen() {
         if (state != State.READY) return
         val w = info?.width ?: 96; val h = info?.height ?: 20

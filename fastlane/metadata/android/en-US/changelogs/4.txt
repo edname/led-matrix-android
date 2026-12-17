@@ -1,0 +1,1 @@
+Colouring book: the bear button shows white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star) to colour in. Outlines cannot be painted over; the new fill tool colours a whole area with one tap.

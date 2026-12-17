@@ -58,6 +58,8 @@ class MainActivity : Activity(), LedLink.Listener {
     private var currentTab = 1
     private val swatches = mutableListOf<Pair<View, Int>>()
     private val brushButtons = mutableListOf<Button>()
+    private val fillButtons = mutableListOf<Button>()
+    private var outlinePage = -1
 
     private val bg = 0xFF0E1020.toInt()
     private val card = 0xFF1A1D33.toInt()
@@ -176,8 +178,11 @@ class MainActivity : Activity(), LedLink.Listener {
         val brush = icon(brushIcon(), 0xFFFFD54F.toInt()) {}.apply { tag = "brushIcon" }
         brush.setOnClickListener { draw.brush = if (draw.brush == 2) 1 else 2; brushButtons.forEach { it.text = brushLabel() }; brush.text = brushIcon() }
         row.addView(brush, tool())
+        row.addView(icon("🎨", fillOff) { setFill(!draw.fillMode) }.also { fillButtons += it }, tool())
+        row.addView(icon("🐻", 0xFFCE93D8.toInt()) { nextOutline() }, tool())
         row.addView(icon("🗑", 0xFFFF8A80.toInt()) { draw.clear(); link.clearScreen() }, tool())
         row.addView(icon("▶", 0xFFA5D6A7.toInt()) { link.play(1) }, tool())
+        setFill(draw.fillMode)
         col.addView(row, lp(top = 4))
         // Keep the canvas and buttons out of a camera cut-out.
         col.setOnApplyWindowInsetsListener { v, insets ->
@@ -218,6 +223,10 @@ class MainActivity : Activity(), LedLink.Listener {
         col.addView(drawHolder, lp(top = 10))
         col.addView(paletteRows(5, 54), lp(top = 14))
         col.addView(toolsRow(withMovie = false), lp(top = 14))
+        val book = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        book.addView(button("🐻 Picture", 0xFFCE93D8.toInt()) { nextOutline() }, weight(56, end = 6))
+        book.addView(button("🎨 Fill", fillOff) { setFill(!draw.fillMode) }.also { fillButtons += it }, weight(56, start = 6))
+        col.addView(book, lp(top = 12))
         col.addView(button("▶ Back to the movie", 0xFFA5D6A7.toInt()) { link.play(1) }, lp(top = 12))
         return ScrollView(this).apply { addView(col) }
     }
@@ -255,6 +264,33 @@ class MainActivity : Activity(), LedLink.Listener {
             weight(56, start = 6, end = if (withMovie) 6 else 0))
         if (withMovie) tools.addView(button("▶ Movie", 0xFFA5D6A7.toInt()) { link.play(1) }, weight(56, start = 6))
         return tools
+    }
+
+    private val fillOff = 0xFFB0BEC5.toInt()
+    private val fillOn = 0xFF4FC3F7.toInt()
+
+    private fun setFill(on: Boolean) {
+        draw.fillMode = on
+        fillButtons.forEach { it.background = round(if (on) fillOn else fillOff); it.alpha = if (on) 1f else 0.85f }
+    }
+
+    /** Colouring book: the next page of three white outlines; the fill tool is switched on for easy colouring. */
+    private fun nextOutline() {
+        val figs = Outlines.FIGURES
+        val perPage = maxOf(1, draw.cols / Outlines.FIGURE_W)
+        val pages = (figs.size + perPage - 1) / perPage
+        outlinePage = (outlinePage + 1) % pages
+        val top = maxOf(0, (draw.rows - Outlines.FIGURE_H) / 2)
+        val left = (draw.cols - perPage * Outlines.FIGURE_W) / 2
+        val cells = mutableListOf<Pair<Int, Int>>()
+        for (k in 0 until perPage) {
+            val rows = figs.getOrNull(outlinePage * perPage + k)?.second ?: continue
+            rows.forEachIndexed { y, line -> line.forEachIndexed { x, ch -> if (ch == '#') cells += (left + k * Outlines.FIGURE_W + x) to (top + y) } }
+        }
+        draw.loadOutline(cells)
+        link.sendPicture(draw.snapshot(), draw.cols, draw.rows)
+        setFill(true)
+        if (draw.color == Color.BLACK || draw.color == 0xFFFFFFFF.toInt()) pickColor(0xFFFF0000.toInt())
     }
 
     private fun brushLabel() = if (draw.brush == 2) "✏️ Thick" else "✏️ Thin"

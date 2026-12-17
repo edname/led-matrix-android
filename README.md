@@ -10,6 +10,8 @@ without the vendor app, without an account and without internet.
 
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="720" alt="Big drawing mode with the phone turned sideways">
 
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="720" alt="Colouring book: outlines of a bear, a puppy and a cat, coloured in">
+
 ## Why
 
 The vendor app talks to servers in China, uploads your pictures, collects GPS location and asks for many unrelated
@@ -20,6 +22,8 @@ over Bluetooth Low Energy.
 
 - **Live drawing** with your finger — pixels appear on the panel immediately. 10 colours, eraser, thick/thin brush.
   Turn the phone sideways for a **big full-screen canvas** — easy for children.
+- **Colouring book**: white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star)
+  to colour in; the outlines cannot be painted over, and a fill tool colours a whole area with one tap.
 - **Movies**: upload an animated GIF to the panel with one tap; it keeps looping after the phone disconnects.
   Built in: a Christmas bedtime story, a snowman's Christmas and a rainbow test.
 - **Brightness** (1–15) and **power** on/off.

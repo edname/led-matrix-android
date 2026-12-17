@@ -80,6 +80,12 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
   `dispatch … ignore_pgm_cmd` is only used for Wi-Fi next/previous program).
 - **Verified:** 14 unit tests, lint 0 errors, emulator. Not yet on hardware.
 
+### Android app 0.4.0 – colouring book
+
+- Request: a button that shows outlines (teddy bear, puppy, …) in white for the child to colour in.
+- 12 figures on 4 pages, locked outlines, plus a fill (bucket) tool — [app.md](app.md).
+- **Verified:** emulator, lint 0 errors, 14 unit tests. Not yet on hardware.
+
 ## Open questions
 
 - Does `game 16` stop an animation started from the remote? Does the remote send any BLE notification (`loy_ble.py listen 30` while pressing it)?
