@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Led" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/led_bg</item>
+        <item name="android:statusBarColor">@color/led_bg</item>
+        <item name="android:navigationBarColor">@color/led_bg</item>
+    </style>
+    <color name="led_bg">#FF0E1020</color>
+    <color name="ic_bg">#FF0E1020</color>
+</resources>

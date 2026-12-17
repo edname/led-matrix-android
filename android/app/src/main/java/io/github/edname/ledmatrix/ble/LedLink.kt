@@ -1,0 +1,299 @@
+package io.github.edname.ledmatrix.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import io.github.edname.ledmatrix.proto.Loy
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+
+/**
+ * BLE link to a LOY SPACE strip. All commands run one at a time on a single worker thread: a frame is split into
+ * writes of ≤ 180 bytes (each waits for Android's write callback), then we wait for the strip's response with the
+ * same SNO. Unsolicited device messages (TYPE 6) are only logged. MainActivity checks the runtime permissions.
+ */
+@SuppressLint("MissingPermission")
+class LedLink(ctx: Context, private val listener: Listener) {
+
+    enum class State { IDLE, SCANNING, CONNECTING, READY }
+
+    interface Listener {
+        fun onState(state: State, name: String?, info: Loy.DevInfo?)
+        fun onProgress(done: Int, total: Int) {}
+        fun onError(msg: String) {}
+    }
+
+    private val app = ctx.applicationContext
+    private val adapter: BluetoothAdapter? = (app.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "led-ble").apply { isDaemon = true } }
+    private val prefs = app.getSharedPreferences("led", Context.MODE_PRIVATE)
+
+    private var gatt: BluetoothGatt? = null
+    private var writeChar: BluetoothGattCharacteristic? = null
+    private var mtu = 23
+    private val writeDone = Semaphore(0)
+    @Volatile private var writeOk = true
+    private val frames = LinkedBlockingQueue<Loy.Frame>()
+    private val assembler = Loy.Assembler()
+    private var sno = 1
+
+    @Volatile var state = State.IDLE; private set
+    @Volatile var info: Loy.DevInfo? = null; private set
+    @Volatile var deviceName: String? = null; private set
+
+    val bluetoothOn get() = adapter?.isEnabled == true
+
+    private fun setState(s: State) {
+        state = s
+        val n = deviceName; val i = info
+        main.post { listener.onState(s, n, i) }
+    }
+
+    private fun error(msg: String) { Log.w(TAG, msg); main.post { listener.onError(msg) } }
+
+    // ---- scan and connect ----
+
+    private var scanStarted = 0L
+
+    private val scanCb = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, r: ScanResult) {
+            if (state != State.SCANNING) return
+            val name = r.scanRecord?.deviceName ?: r.device.name ?: ""
+            val uuids = r.scanRecord?.serviceUuids?.map { it.uuid.toString().lowercase() } ?: emptyList()
+            if (Loy.NAME_PREFIXES.none { name.startsWith(it) } && Loy.SERVICE !in uuids) return
+            // Prefer the strip we used last time during the first few seconds.
+            val saved = prefs.getString("addr", null)
+            if (saved != null && saved != r.device.address && System.currentTimeMillis() - scanStarted < 4000) return
+            stopScan()
+            connect(r.device, name)
+        }
+
+        override fun onScanFailed(errorCode: Int) { error("Scan failed ($errorCode)"); setState(State.IDLE) }
+    }
+
+    fun start() {
+        if (state != State.IDLE) return
+        val sc = adapter?.bluetoothLeScanner ?: return error("Bluetooth is off")
+        deviceName = null; info = null
+        setState(State.SCANNING)
+        scanStarted = System.currentTimeMillis()
+        sc.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCb)
+        main.postDelayed({
+            if (state == State.SCANNING) {
+                stopScan()
+                error("No strip found. Is it powered on, and is no other app connected to it?")
+                setState(State.IDLE)
+            }
+        }, 12_000)
+    }
+
+    private fun stopScan() { runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) } }
+
+    private fun connect(d: BluetoothDevice, name: String) {
+        deviceName = name
+        setState(State.CONNECTING)
+        gatt = d.connectGatt(app, false, gattCb, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    fun stop() {
+        stopScan()
+        gatt?.let { runCatching { it.disconnect(); it.close() } }
+        gatt = null; writeChar = null
+        setState(State.IDLE)
+    }
+
+    private val gattCb = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                runCatching { g.close() }
+                if (gatt == g) { gatt = null; writeChar = null; writeDone.release(); setState(State.IDLE) }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            val svc = g.getService(UUID.fromString(Loy.SERVICE))
+            if (svc == null) { error("Not a LOY strip (no FFF0 service)"); stop(); return }
+            writeChar = svc.getCharacteristic(UUID.fromString(Loy.CHAR_WRITE))
+            g.requestMtu(512)
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, m: Int, status: Int) {
+            mtu = if (status == BluetoothGatt.GATT_SUCCESS) m else 23
+            val n = g.getService(UUID.fromString(Loy.SERVICE)).getCharacteristic(UUID.fromString(Loy.CHAR_NOTIFY))
+            g.setCharacteristicNotification(n, true)
+            val d = n.getDescriptor(UUID.fromString(Loy.CCCD))
+            if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            else @Suppress("DEPRECATION") { d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(d) }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            prefs.edit().putString("addr", g.device.address).apply()
+            frames.clear()
+            worker.execute {
+                val r = send(Loy.getDevInfoAll(), Loy.TYPE_GET)
+                info = if (r != null) Loy.parseDevInfo(r.payload) else Loy.DevInfo()
+                send(Loy.timeSync())
+                setState(State.READY)
+            }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            writeOk = status == BluetoothGatt.GATT_SUCCESS
+            writeDone.release()
+        }
+
+        @Deprecated("API < 33")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION") onData(c.value ?: return)
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) = onData(value)
+    }
+
+    private fun onData(v: ByteArray) {
+        for (f in assembler.feed(v)) {
+            if (f.isAck) frames.offer(f)
+            else Log.i(TAG, "device message type=${f.type} ${f.payload.joinToString(" ") { "%02x".format(it) }}")
+        }
+    }
+
+    // ---- sending (worker thread only) ----
+
+    private fun write(part: ByteArray): Boolean {
+        val g = gatt ?: return false
+        val c = writeChar ?: return false
+        writeDone.drainPermits()
+        val started = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(c, part, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+        } else @Suppress("DEPRECATION") {
+            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE; c.value = part; g.writeCharacteristic(c)
+        }
+        if (!started) return false
+        return writeDone.tryAcquire(2, TimeUnit.SECONDS) && writeOk
+    }
+
+    private fun sendFrame(fr: ByteArray, timeoutMs: Long): Loy.Frame? {
+        val frSno = (fr[6].toInt() and 0xFF) or ((fr[7].toInt() and 0xFF) shl 8)
+        val size = minOf(Loy.WRITE_CHUNK, maxOf(20, mtu - 3))
+        var i = 0
+        while (i < fr.size) {
+            val part = fr.copyOfRange(i, minOf(fr.size, i + size))
+            if (!write(part)) { Thread.sleep(30); if (!write(part)) return null }
+            i += size
+        }
+        val end = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val left = end - System.currentTimeMillis()
+            if (left <= 0) return null
+            val f = frames.poll(left, TimeUnit.MILLISECONDS) ?: return null
+            if (f.sno == frSno) return f
+        }
+    }
+
+    private fun send(payload: ByteArray, type: Int = Loy.TYPE_SET, timeoutMs: Long = 2000): Loy.Frame? =
+        sendFrame(Loy.frame(payload, sno++ and 0xFFFF, type), timeoutMs)
+
+    /** Fire-and-forget from the UI thread; reports an error if the strip does not acknowledge. */
+    fun command(payload: ByteArray) {
+        if (state != State.READY) return
+        worker.execute { if (send(payload)?.ok != true) error("The strip did not respond") }
+    }
+
+    fun setLight(v: Int) { command(Loy.light(v)); info = info?.copy(light = v) }
+    fun setPower(on: Boolean) { command(Loy.power(on)); info = info?.copy(power = if (on) 1 else 0) }
+
+    /** Free-draw mode and a black screen. */
+    fun startDrawing() {
+        if (state != State.READY) return
+        val w = info?.width ?: 96; val h = info?.height ?: 20
+        worker.execute { send(Loy.drawMode); send(Loy.fillRect(0, 0, 0, w - 1, h - 1)) }
+    }
+
+    // Drawn points are collected per colour and sent in batches of ≤ 128, so the finger never waits for BLE.
+    private val pending = LinkedHashMap<Int, LinkedHashSet<Pair<Int, Int>>>()
+    private var flushScheduled = false
+
+    fun drawPixel(x: Int, y: Int, color: Int) {
+        if (state != State.READY) return
+        synchronized(pending) {
+            pending.values.forEach { it.remove(x to y) }
+            pending.getOrPut(color) { LinkedHashSet() }.add(x to y)
+            if (flushScheduled) return
+            flushScheduled = true
+        }
+        worker.execute { flushDrawing() }
+    }
+
+    private fun flushDrawing() {
+        while (true) {
+            val batch: Pair<Int, List<Pair<Int, Int>>> = synchronized(pending) {
+                val e = pending.entries.firstOrNull()
+                if (e == null) { flushScheduled = false; return }
+                val pts = e.value.take(128)
+                pts.forEach { e.value.remove(it) }
+                if (e.value.isEmpty()) pending.remove(e.key)
+                e.key to pts
+            }
+            send(Loy.drawPoints(batch.first, batch.second))
+        }
+    }
+
+    fun clearScreen() {
+        if (state != State.READY) return
+        val w = info?.width ?: 96; val h = info?.height ?: 20
+        synchronized(pending) { pending.clear() }
+        worker.execute { send(Loy.fillRect(0, 0, 0, w - 1, h - 1)) }
+    }
+
+    /** Uploads a GIF to program slot [slot] and makes the strip loop it (pgm_play model 1). */
+    fun uploadGif(gif: ByteArray, slot: Int = 1, done: (Boolean) -> Unit) {
+        if (state != State.READY) return done(false)
+        val w = info?.width ?: 96; val h = info?.height ?: 20
+        worker.execute {
+            val secs = Loy.gifInfo(gif).third
+            val list = Loy.programFrames(Loy.gifProgram(gif, w, h, idPro = slot, timeSync = secs), sno)
+            sno += list.size
+            var ok = true
+            for ((i, fr) in list.withIndex()) {
+                val r = sendFrame(fr, 4000) ?: sendFrame(fr, 4000)
+                if (r?.ok != true) { ok = false; break }
+                main.post { listener.onProgress(i + 1, list.size) }
+            }
+            if (ok) ok = playSlot(slot)
+            main.post { done(ok) }
+        }
+    }
+
+    /** Like the vendor app's "play one": same program list, model 1, index = position of the slot in it. */
+    private fun playSlot(slot: Int): Boolean {
+        val cur = send(Loy.getPgmPlay(), Loy.TYPE_GET)?.let { Loy.parsePgmPlay(it.payload) }
+        val ids = cur?.third?.takeIf { slot in it } ?: (1..60).toList()
+        return send(Loy.pgmPlay(1, ids, ids.indexOf(slot)))?.ok == true
+    }
+
+    fun play(slot: Int = 1) { if (state == State.READY) worker.execute { playSlot(slot) } }
+
+    companion object { const val TAG = "LedLink" }
+}

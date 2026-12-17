@@ -1,0 +1,289 @@
+package io.github.edname.ledmatrix.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import io.github.edname.ledmatrix.ble.LedLink
+import io.github.edname.ledmatrix.proto.Loy
+
+/** One screen: connection status on top, three tabs at the bottom – Draw, Movies, Strip. Views are built in code. */
+class MainActivity : Activity(), LedLink.Listener {
+
+    private lateinit var link: LedLink
+    private lateinit var status: TextView
+    private lateinit var connectBtn: Button
+    private lateinit var content: FrameLayout
+    private lateinit var draw: DrawView
+    private lateinit var progress: ProgressBar
+    private lateinit var progressText: TextView
+    private lateinit var lightBar: SeekBar
+    private lateinit var lightText: TextView
+    private lateinit var infoText: TextView
+    private val tabs = mutableListOf<Button>()
+    private val pages = mutableListOf<View>()
+    private var busy = false
+
+    private val bg = 0xFF0E1020.toInt()
+    private val card = 0xFF1A1D33.toInt()
+    private val accent = 0xFF4FC3F7.toInt()
+
+    private data class Movie(val file: String, val title: String)
+    private val movies = listOf(
+        Movie("bedtime-96x20.gif", "Christmas bedtime story"),
+        Movie("snowman-christmas-96x20.gif", "Snowman's Christmas"),
+        Movie("test-96x20.gif", "Rainbow"),
+    )
+    private val palette = intArrayOf(
+        0xFF0000, 0xFF7A00, 0xFFD800, 0x00D040, 0x00B0FF, 0x2040FF, 0xA040FF, 0xFF40B0, 0xFFFFFF, 0x8B4A1C,
+    )
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    private fun round(color: Int, r: Int = 14) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
+    private fun text(s: String, size: Float = 16f, color: Int = Color.WHITE) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color)
+    }
+    private fun button(s: String, color: Int = accent, onClick: () -> Unit) = Button(this).apply {
+        text = s; isAllCaps = false; textSize = 16f; isSingleLine = true; setTextColor(Color.BLACK); background = round(color)
+        setPadding(dp(16), dp(10), dp(16), dp(10)); setOnClickListener { onClick() }
+    }
+    private fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT, top: Int = 0) =
+        LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top) }
+    private fun weight(h: Int, start: Int = 0, end: Int = 0) =
+        LinearLayout.LayoutParams(0, dp(h), 1f).apply { marginStart = dp(start); marginEnd = dp(end) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        link = LedLink(this, this)
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); fitsSystemWindows = true }
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        status = text("", 15f).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        connectBtn = button("Connect") { onConnectClick() }
+        top.addView(status); top.addView(connectBtn)
+        root.addView(top)
+
+        content = FrameLayout(this)
+        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        pages += drawPage(); pages += moviePage(); pages += stripPage()
+        pages.forEach { content.addView(it); it.visibility = View.GONE }
+
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        listOf("🖌 Draw", "🎬 Movies", "💡 Strip").forEachIndexed { i, s ->
+            val b = Button(this).apply {
+                text = s; isAllCaps = false; textSize = 15f; isSingleLine = true; setTextColor(Color.WHITE); background = round(card)
+                setOnClickListener { showTab(i) }
+            }
+            tabs += b
+            bar.addView(b, weight(56, 4, 4))
+        }
+        root.addView(bar)
+        setContentView(root)
+        showTab(1)
+        onState(LedLink.State.IDLE, null, null)
+        onConnectClick()
+    }
+
+    override fun onDestroy() { link.stop(); super.onDestroy() }
+
+    private fun showTab(i: Int) {
+        pages.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.GONE }
+        tabs.forEachIndexed { k, b -> b.background = round(if (k == i) 0xFF2E3A6B.toInt() else card) }
+        if (i == 0) { draw.clear(); link.startDrawing() }
+    }
+
+    // ---- pages ----
+
+    private fun drawPage(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        col.addView(text("Draw with your finger – the strip shows it right away", 15f, 0xFFB0B8E0.toInt()))
+        draw = DrawView(this).apply { onPixel = { x, y, c -> link.drawPixel(x, y, c) } }
+        col.addView(draw, lp(top = 10))
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        palette.toList().chunked(5).forEach { row ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.forEach { c ->
+                val v = View(this).apply {
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF000000.toInt() or c) }
+                    setOnClickListener { pickColor(this, 0xFF000000.toInt() or c) }
+                }
+                r.addView(v, LinearLayout.LayoutParams(0, dp(54), 1f).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+            }
+            grid.addView(r)
+        }
+        col.addView(grid, lp(top = 14))
+
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tools.addView(button("🧽 Erase", 0xFF9AA0B8.toInt()) { pickColor(null, Color.BLACK) }, weight(56, end = 6))
+        val brush = button("✏️ Thick", 0xFFFFD54F.toInt()) {}
+        brush.setOnClickListener { draw.brush = if (draw.brush == 2) 1 else 2; brush.text = if (draw.brush == 2) "✏️ Thick" else "✏️ Thin" }
+        tools.addView(brush, weight(56, 6, 6))
+        tools.addView(button("🗑 Clear", 0xFFFF8A80.toInt()) { draw.clear(); link.clearScreen() }, weight(56, start = 6))
+        col.addView(tools, lp(top = 14))
+        col.addView(button("▶ Back to the movie", 0xFFA5D6A7.toInt()) { link.play(1) }, lp(top = 12))
+        return ScrollView(this).apply { addView(col) }
+    }
+
+    private var selectedSwatch: View? = null
+    private fun pickColor(v: View?, c: Int) {
+        draw.color = c
+        selectedSwatch?.scaleX = 1f; selectedSwatch?.scaleY = 1f
+        v?.scaleX = 1.25f; v?.scaleY = 1.25f
+        selectedSwatch = v
+    }
+
+    @SuppressLint("ThreadConstraint") // three small GIFs (≤ 54 KB) decode quickly on the UI thread
+    private fun moviePage(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
+        progressText = text("", 14f, 0xFFB0B8E0.toInt()).apply { visibility = View.GONE }
+        col.addView(progressText); col.addView(progress, lp())
+        for (m in movies) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = round(card); setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            box.addView(text(m.title, 17f))
+            val img = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; adjustViewBounds = true }
+            runCatching {
+                val d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets, "gifs/${m.file}")) { dec, _, _ ->
+                    dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+                d.isFilterBitmap = false
+                img.setImageDrawable(d)
+                (d as? AnimatedImageDrawable)?.start()
+            }
+            box.addView(img, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0).apply {
+                topMargin = dp(8); height = (resources.displayMetrics.widthPixels - dp(48)) * 20 / 96
+            })
+            box.addView(button("▶ Show on the strip") { upload(m) }, lp(top = 10))
+            col.addView(box, lp(top = 12))
+        }
+        return ScrollView(this).apply { addView(col) }
+    }
+
+    private fun stripPage(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+        lightText = text("Brightness", 17f)
+        col.addView(lightText, lp(top = 8))
+        lightBar = SeekBar(this).apply {
+            max = 14
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { lightText.text = "Brightness: ${p + 1} / 15" }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) { link.setLight(s.progress + 1) }
+            })
+        }
+        col.addView(lightBar, lp(top = 8))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(button("Turn on", 0xFFA5D6A7.toInt()) { link.setPower(true) }, weight(56, end = 6))
+        row.addView(button("Turn off", 0xFFFF8A80.toInt()) { link.setPower(false) }, weight(56, start = 6))
+        col.addView(row, lp(top = 24))
+        infoText = text("", 13f, 0xFF8890B0.toInt())
+        col.addView(infoText, lp(top = 24))
+        return ScrollView(this).apply { addView(col) }
+    }
+
+    // ---- actions ----
+
+    private fun upload(m: Movie) {
+        if (link.state != LedLink.State.READY) return toast("Connect to the strip first")
+        if (busy) return
+        val gif = assets.open("gifs/${m.file}").use { it.readBytes() }
+        val (w, h, _) = Loy.gifInfo(gif)
+        val i = link.info
+        if (i != null && (w != i.width || h != i.height)) return toast("This GIF is $w×$h, the strip is ${i.width}×${i.height}")
+        busy = true
+        progress.progress = 0; progress.visibility = View.VISIBLE
+        progressText.text = "Sending: ${m.title}"; progressText.visibility = View.VISIBLE
+        link.uploadGif(gif, 1) { ok ->
+            busy = false
+            progress.visibility = View.GONE
+            progressText.text = if (ok) "✓ Now on the strip: ${m.title}" else "Sending failed – please try again"
+        }
+    }
+
+    override fun onProgress(done: Int, total: Int) { progress.progress = done * 100 / total }
+
+    @SuppressLint("MissingPermission") // hasPermissions() is checked first
+    private fun onConnectClick() {
+        when (link.state) {
+            LedLink.State.IDLE -> when {
+                !hasPermissions() -> requestPermissions(neededPermissions(), REQ_PERM)
+                !link.bluetoothOn -> startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_BT)
+                else -> link.start()
+            }
+            else -> link.stop()
+        }
+    }
+
+    override fun onState(state: LedLink.State, name: String?, info: Loy.DevInfo?) {
+        status.text = when (state) {
+            LedLink.State.IDLE -> "⚪  Not connected"
+            LedLink.State.SCANNING -> "🔎  Looking for the strip…"
+            LedLink.State.CONNECTING -> "🔗  Connecting: ${name ?: ""}"
+            LedLink.State.READY -> "🟢  ${name ?: "Strip"} · ${info?.width ?: "?"}×${info?.height ?: "?"}"
+        }
+        connectBtn.text = if (state == LedLink.State.IDLE) "Connect" else "Disconnect"
+        if (state == LedLink.State.READY && info != null) {
+            draw.setSize(info.width, info.height)
+            if (info.light in 1..15) lightBar.progress = info.light - 1
+            infoText.text = info.text.split(",").let { p ->
+                "ID ${p.getOrNull(0) ?: "?"}\nModel ${p.getOrNull(1) ?: "?"}\nFirmware ${p.getOrNull(2) ?: "?"}"
+            }
+            if (pages[0].visibility == View.VISIBLE) link.startDrawing()
+        }
+    }
+
+    override fun onError(msg: String) = toast(msg)
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    // ---- permissions ----
+
+    private fun neededPermissions() = if (Build.VERSION.SDK_INT >= 31)
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun hasPermissions() = neededPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    @SuppressLint("MissingPermission") // hasPermissions() is checked first
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        if (code != REQ_PERM) return
+        if (!hasPermissions()) return toast("Without the Bluetooth permission the strip cannot be found")
+        if (!link.bluetoothOn) startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_BT) else link.start()
+    }
+
+    @Deprecated("Activity API")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(code, result, data)
+        if (code == REQ_BT && link.bluetoothOn) link.start()
+    }
+
+    companion object { const val REQ_PERM = 1; const val REQ_BT = 2 }
+}

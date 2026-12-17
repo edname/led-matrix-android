@@ -1,0 +1,29 @@
+# Never public: the vendor APK and everything unpacked/decompiled from it, BLE capture logs, local run arguments
+/apk/
+/captures/
+/tools/run.args
+/release/
+/dist/
+
+# Build and local environment
+.venv/
+__pycache__/
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Secrets: never commit signing keys or credentials (public repo)
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
+release.properties
+signing.properties
+*-release.properties
+.env
+.env.*

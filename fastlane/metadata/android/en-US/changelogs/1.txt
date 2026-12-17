@@ -1,0 +1,1 @@
+First release: live drawing, three built-in movies, brightness and power. No internet permission.
