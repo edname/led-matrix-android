@@ -64,6 +64,12 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
 - **Verified:** 13 unit tests, lint 0 errors, emulator screenshots of all three tabs.
 - Tag `v0.1.0`; signed `dist/led-matrix-0.1.0.apk` (certificate SHA-256 `4b8abc5a…f49a`) to be attached to the GitHub release by hand.
 
+### Android app 0.2.0 – big drawing mode
+
+- Request: a child likes drawing; turning the phone sideways should give a big grid that is easy to draw on.
+- Draw tab in landscape → full-screen canvas with large colour and tool buttons; strokes interpolated — [app.md](app.md).
+- **Verified:** emulator (Android 10), lint 0 errors, 13 unit tests. Not yet tried on the phone with the strip.
+
 ## Open questions
 
 - Does the `play 1` setting (program in slot 1) survive a power cycle (unplugging the matrix)?

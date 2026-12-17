@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
@@ -16,6 +18,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -28,7 +32,10 @@ import android.widget.Toast
 import io.github.edname.ledmatrix.ble.LedLink
 import io.github.edname.ledmatrix.proto.Loy
 
-/** One screen: connection status on top, three tabs at the bottom – Draw, Movies, Strip. Views are built in code. */
+/**
+ * One screen: connection status on top, three tabs at the bottom – Draw, Movies, Strip. Views are built in code.
+ * On the Draw tab the phone may be turned sideways: the canvas then fills the screen (big drawing mode).
+ */
 class MainActivity : Activity(), LedLink.Listener {
 
     private lateinit var link: LedLink
@@ -44,6 +51,13 @@ class MainActivity : Activity(), LedLink.Listener {
     private val tabs = mutableListOf<Button>()
     private val pages = mutableListOf<View>()
     private var busy = false
+    private lateinit var root: LinearLayout
+    private lateinit var drawHolder: FrameLayout
+    private var bigRoot: View? = null
+    private var isBig = false
+    private var currentTab = 1
+    private val swatches = mutableListOf<Pair<View, Int>>()
+    private val brushButtons = mutableListOf<Button>()
 
     private val bg = 0xFF0E1020.toInt()
     private val card = 0xFF1A1D33.toInt()
@@ -77,7 +91,7 @@ class MainActivity : Activity(), LedLink.Listener {
         super.onCreate(savedInstanceState)
         link = LedLink(this, this)
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); fitsSystemWindows = true }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); fitsSystemWindows = true }
 
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -112,50 +126,124 @@ class MainActivity : Activity(), LedLink.Listener {
     override fun onDestroy() { link.stop(); super.onDestroy() }
 
     private fun showTab(i: Int) {
+        currentTab = i
         pages.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.GONE }
         tabs.forEachIndexed { k, b -> b.background = round(if (k == i) 0xFF2E3A6B.toInt() else card) }
         if (i == 0) { draw.clear(); link.startDrawing() }
+        // Only the Draw tab follows the phone's rotation (even with auto-rotate off), the others stay portrait.
+        requestedOrientation = if (i == 0) ActivityInfo.SCREEN_ORIENTATION_SENSOR else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+
+    // ---- big drawing mode (landscape) ----
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val big = currentTab == 0 && newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (big == isBig) return
+        isBig = big
+        (draw.parent as? ViewGroup)?.removeView(draw)
+        if (big) {
+            val b = bigRoot ?: bigLayout().also { bigRoot = it }
+            (b as ViewGroup).addView(draw, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { gravity = Gravity.CENTER_HORIZONTAL })
+            setContentView(b)
+        } else {
+            drawHolder.addView(draw)
+            setContentView(root)
+        }
+        fullScreen(big)
+    }
+
+    /** Canvas across the whole width, one row of colours and one row of tools below it. */
+    private fun bigLayout(): View {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(4))
+        }
+        col.addView(paletteRows(10, 58), lp(top = 8))
+        col.addView(toolsRow(withMovie = true), lp(top = 6))
+        // Keep the canvas and buttons out of a camera cut-out.
+        col.setOnApplyWindowInsetsListener { v, insets ->
+            val c = insets.displayCutout
+            v.setPadding(maxOf(dp(8), c?.safeInsetLeft ?: 0), maxOf(dp(8), c?.safeInsetTop ?: 0),
+                maxOf(dp(8), c?.safeInsetRight ?: 0), maxOf(dp(4), c?.safeInsetBottom ?: 0))
+            insets
+        }
+        return col
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fullScreen(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val c = window.insetsController ?: return
+            if (on) {
+                c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                c.hide(WindowInsets.Type.systemBars())
+            } else c.show(WindowInsets.Type.systemBars())
+        } else {
+            window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+        }
     }
 
     // ---- pages ----
 
     private fun drawPage(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
-        col.addView(text("Draw with your finger – the strip shows it right away", 15f, 0xFFB0B8E0.toInt()))
+        col.addView(text("Draw with your finger – the strip shows it right away. Turn the phone sideways for a big canvas.",
+            15f, 0xFFB0B8E0.toInt()))
         draw = DrawView(this).apply { onPixel = { x, y, c -> link.drawPixel(x, y, c) } }
-        col.addView(draw, lp(top = 10))
-
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        palette.toList().chunked(5).forEach { row ->
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.forEach { c ->
-                val v = View(this).apply {
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF000000.toInt() or c) }
-                    setOnClickListener { pickColor(this, 0xFF000000.toInt() or c) }
-                }
-                r.addView(v, LinearLayout.LayoutParams(0, dp(54), 1f).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
-            }
-            grid.addView(r)
-        }
-        col.addView(grid, lp(top = 14))
-
-        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tools.addView(button("🧽 Erase", 0xFF9AA0B8.toInt()) { pickColor(null, Color.BLACK) }, weight(56, end = 6))
-        val brush = button("✏️ Thick", 0xFFFFD54F.toInt()) {}
-        brush.setOnClickListener { draw.brush = if (draw.brush == 2) 1 else 2; brush.text = if (draw.brush == 2) "✏️ Thick" else "✏️ Thin" }
-        tools.addView(brush, weight(56, 6, 6))
-        tools.addView(button("🗑 Clear", 0xFFFF8A80.toInt()) { draw.clear(); link.clearScreen() }, weight(56, start = 6))
-        col.addView(tools, lp(top = 14))
+        drawHolder = FrameLayout(this).apply { addView(draw) }
+        col.addView(drawHolder, lp(top = 10))
+        col.addView(paletteRows(5, 54), lp(top = 14))
+        col.addView(toolsRow(withMovie = false), lp(top = 14))
         col.addView(button("▶ Back to the movie", 0xFFA5D6A7.toInt()) { link.play(1) }, lp(top = 12))
         return ScrollView(this).apply { addView(col) }
     }
 
-    private var selectedSwatch: View? = null
-    private fun pickColor(v: View?, c: Int) {
+    /** The colour swatches, [perRow] in a row. Both drawing layouts have their own swatches; the choice is shared. */
+    private fun paletteRows(perRow: Int, height: Int): View {
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        palette.toList().chunked(perRow).forEach { row ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.forEach { c ->
+                val argb = 0xFF000000.toInt() or c
+                val v = View(this).apply {
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(argb) }
+                    setOnClickListener { pickColor(argb) }
+                }
+                swatches += v to argb
+                r.addView(v, LinearLayout.LayoutParams(0, dp(height), 1f).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+            }
+            grid.addView(r)
+        }
+        pickColor(draw.color)
+        return grid
+    }
+
+    private fun toolsRow(withMovie: Boolean): View {
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tools.addView(button("🧽 Erase", 0xFF9AA0B8.toInt()) { pickColor(Color.BLACK) }, weight(56, end = 6))
+        val brush = button(brushLabel(), 0xFFFFD54F.toInt()) {
+            draw.brush = if (draw.brush == 2) 1 else 2
+            brushButtons.forEach { it.text = brushLabel() }
+        }
+        brushButtons += brush
+        tools.addView(brush, weight(56, 6, 6))
+        tools.addView(button("🗑 Clear", 0xFFFF8A80.toInt()) { draw.clear(); link.clearScreen() },
+            weight(56, start = 6, end = if (withMovie) 6 else 0))
+        if (withMovie) tools.addView(button("▶ Movie", 0xFFA5D6A7.toInt()) { link.play(1) }, weight(56, start = 6))
+        return tools
+    }
+
+    private fun brushLabel() = if (draw.brush == 2) "✏️ Thick" else "✏️ Thin"
+
+    private fun pickColor(c: Int) {
         draw.color = c
-        selectedSwatch?.scaleX = 1f; selectedSwatch?.scaleY = 1f
-        v?.scaleX = 1.25f; v?.scaleY = 1.25f
-        selectedSwatch = v
+        for ((v, argb) in swatches) {
+            val s = if (argb == c) 1.25f else 1f
+            v.scaleX = s; v.scaleY = s
+        }
     }
 
     @SuppressLint("ThreadConstraint") // three small GIFs (≤ 54 KB) decode quickly on the UI thread

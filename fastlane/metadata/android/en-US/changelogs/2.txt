@@ -1,0 +1,1 @@
+Big drawing mode: turn the phone sideways on the Draw tab and the canvas fills the whole screen, with large colour and tool buttons.

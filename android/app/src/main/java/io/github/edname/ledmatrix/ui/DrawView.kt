@@ -27,9 +27,13 @@ class DrawView(ctx: Context) : View(ctx) {
 
     fun clear() { px.fill(0); invalidate() }
 
+    /** Full width, keeping the strip's aspect ratio; shrinks to fit when the height is limited (landscape). */
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
-        setMeasuredDimension(w, w * rows / cols)
+        val h = w * rows / cols
+        val hMax = MeasureSpec.getSize(hSpec)
+        if (MeasureSpec.getMode(hSpec) != MeasureSpec.UNSPECIFIED && h > hMax) setMeasuredDimension(hMax * cols / rows, hMax)
+        else setMeasuredDimension(w, h)
     }
 
     override fun onDraw(c: Canvas) {
@@ -43,16 +47,29 @@ class DrawView(ctx: Context) : View(ctx) {
         }
     }
 
+    private var lastX = -1
+    private var lastY = -1
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         parent?.requestDisallowInterceptTouchEvent(true)
-        for (h in 0 until e.historySize) paintAt(e.getHistoricalX(h), e.getHistoricalY(h))
-        paintAt(e.x, e.y)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) lastX = -1
+        for (h in 0 until e.historySize) strokeTo(e.getHistoricalX(h), e.getHistoricalY(h))
+        strokeTo(e.x, e.y)
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) lastX = -1
         return true
     }
 
-    private fun paintAt(fx: Float, fy: Float) {
-        val cx = (fx / width * cols).toInt(); val cy = (fy / height * rows).toInt()
+    /** Fills every cell between the previous and the current touch point, so fast strokes stay unbroken. */
+    private fun strokeTo(fx: Float, fy: Float) {
+        val cx = (fx / width * cols).toInt().coerceIn(-1, cols); val cy = (fy / height * rows).toInt().coerceIn(-1, rows)
+        if (lastX < 0) { paintAt(cx, cy); lastX = cx; lastY = cy; return }
+        val steps = maxOf(kotlin.math.abs(cx - lastX), kotlin.math.abs(cy - lastY))
+        for (i in 1..steps) paintAt(lastX + (cx - lastX) * i / steps, lastY + (cy - lastY) * i / steps)
+        lastX = cx; lastY = cy
+    }
+
+    private fun paintAt(cx: Int, cy: Int) {
         val rgb = color and 0xFFFFFF
         var changed = false
         for (dy in 0 until brush) for (dx in 0 until brush) {
