@@ -9,8 +9,8 @@ android {
         minSdk = 29 // AnimatedImageDrawable for the GIF previews (28+)
         targetSdk = 36
         // Release: bump both, add fastlane/metadata/android/en-US/changelogs/<versionCode>.txt, tag vX.Y.Z.
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     buildTypes {

@@ -16,6 +16,10 @@ class DrawView(ctx: Context) : View(ctx) {
     var color = Color.RED
     var brush = 2
     var onPixel: ((x: Int, y: Int, color: Int) -> Unit)? = null
+    var onStrokeStart: (() -> Unit)? = null
+    /** Fill all the space given (non-square cells) instead of keeping the strip's aspect ratio. */
+    var stretch = false
+        set(v) { field = v; requestLayout() }
 
     private val paint = Paint()
     private val emptyCell = 0xFF1A1D33.toInt()
@@ -27,9 +31,13 @@ class DrawView(ctx: Context) : View(ctx) {
 
     fun clear() { px.fill(0); invalidate() }
 
+    /** The picture as 0xRRGGBB per cell, row by row (0 = off). */
+    fun snapshot(): IntArray = px.copyOf()
+
     /** Full width, keeping the strip's aspect ratio; shrinks to fit when the height is limited (landscape). */
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
+        if (stretch) return setMeasuredDimension(w, MeasureSpec.getSize(hSpec))
         val h = w * rows / cols
         val hMax = MeasureSpec.getSize(hSpec)
         if (MeasureSpec.getMode(hSpec) != MeasureSpec.UNSPECIFIED && h > hMax) setMeasuredDimension(hMax * cols / rows, hMax)
@@ -53,7 +61,7 @@ class DrawView(ctx: Context) : View(ctx) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         parent?.requestDisallowInterceptTouchEvent(true)
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) lastX = -1
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { lastX = -1; onStrokeStart?.invoke() }
         for (h in 0 until e.historySize) strokeTo(e.getHistoricalX(h), e.getHistoricalY(h))
         strokeTo(e.x, e.y)
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) lastX = -1

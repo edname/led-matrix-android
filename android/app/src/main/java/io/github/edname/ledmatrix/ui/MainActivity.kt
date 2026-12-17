@@ -96,9 +96,13 @@ class MainActivity : Activity(), LedLink.Listener {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        status = text("", 15f).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-        connectBtn = button("Connect") { onConnectClick() }
-        top.addView(status); top.addView(connectBtn)
+        // Status only: a child cannot disconnect by accident. Tapping it reconnects; Connect/Disconnect is on the Strip tab.
+        status = text("", 15f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(0, dp(6), 0, dp(6))
+            setOnClickListener { if (link.state == LedLink.State.IDLE) onConnectClick() }
+        }
+        top.addView(status)
         root.addView(top)
 
         content = FrameLayout(this)
@@ -144,24 +148,37 @@ class MainActivity : Activity(), LedLink.Listener {
         (draw.parent as? ViewGroup)?.removeView(draw)
         if (big) {
             val b = bigRoot ?: bigLayout().also { bigRoot = it }
-            (b as ViewGroup).addView(draw, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { gravity = Gravity.CENTER_HORIZONTAL })
+            draw.stretch = true
+            bigRoot?.findViewWithTag<Button>("brushIcon")?.text = brushIcon()
+            (b as ViewGroup).addView(draw, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             setContentView(b)
         } else {
+            draw.stretch = false
             drawHolder.addView(draw)
             setContentView(root)
         }
         fullScreen(big)
     }
 
-    /** Canvas across the whole width, one row of colours and one row of tools below it. */
+    /** The canvas fills the whole screen (cells stretched) above a single row of colours and tool icons. */
     private fun bigLayout(): View {
         val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); gravity = Gravity.CENTER
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(bg)
             setPadding(dp(8), dp(8), dp(8), dp(4))
         }
-        col.addView(paletteRows(10, 58), lp(top = 8))
-        col.addView(toolsRow(withMovie = true), lp(top = 6))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(paletteRows(10, 44), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 10f))
+        fun icon(t: String, c: Int, onClick: () -> Unit) = Button(this).apply {
+            text = t; textSize = 22f; isAllCaps = false; setPadding(0, 0, 0, 0); background = round(c); setOnClickListener { onClick() }
+        }
+        val tool = { LinearLayout.LayoutParams(0, dp(48), 1.2f).apply { marginStart = dp(6) } }
+        row.addView(icon("🧽", 0xFF9AA0B8.toInt()) { pickColor(Color.BLACK) }, tool())
+        val brush = icon(brushIcon(), 0xFFFFD54F.toInt()) {}.apply { tag = "brushIcon" }
+        brush.setOnClickListener { draw.brush = if (draw.brush == 2) 1 else 2; brushButtons.forEach { it.text = brushLabel() }; brush.text = brushIcon() }
+        row.addView(brush, tool())
+        row.addView(icon("🗑", 0xFFFF8A80.toInt()) { draw.clear(); link.clearScreen() }, tool())
+        row.addView(icon("▶", 0xFFA5D6A7.toInt()) { link.play(1) }, tool())
+        col.addView(row, lp(top = 4))
         // Keep the canvas and buttons out of a camera cut-out.
         col.setOnApplyWindowInsetsListener { v, insets ->
             val c = insets.displayCutout
@@ -192,7 +209,11 @@ class MainActivity : Activity(), LedLink.Listener {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
         col.addView(text("Draw with your finger – the strip shows it right away. Turn the phone sideways for a big canvas.",
             15f, 0xFFB0B8E0.toInt()))
-        draw = DrawView(this).apply { onPixel = { x, y, c -> link.drawPixel(x, y, c) } }
+        draw = DrawView(this).apply {
+            onPixel = { x, y, c -> link.drawPixel(x, y, c) }
+            // The remote control (or anything else) may have replaced the picture: restore it before a new stroke.
+            onStrokeStart = { link.resyncDrawing(snapshot(), cols, rows) }
+        }
         drawHolder = FrameLayout(this).apply { addView(draw) }
         col.addView(drawHolder, lp(top = 10))
         col.addView(paletteRows(5, 54), lp(top = 14))
@@ -237,6 +258,7 @@ class MainActivity : Activity(), LedLink.Listener {
     }
 
     private fun brushLabel() = if (draw.brush == 2) "✏️ Thick" else "✏️ Thin"
+    private fun brushIcon() = if (draw.brush == 2) "⬤" else "•"
 
     private fun pickColor(c: Int) {
         draw.color = c
@@ -292,6 +314,8 @@ class MainActivity : Activity(), LedLink.Listener {
         row.addView(button("Turn on", 0xFFA5D6A7.toInt()) { link.setPower(true) }, weight(56, end = 6))
         row.addView(button("Turn off", 0xFFFF8A80.toInt()) { link.setPower(false) }, weight(56, start = 6))
         col.addView(row, lp(top = 24))
+        connectBtn = button("Connect") { onConnectClick() }
+        col.addView(connectBtn, lp(top = 24))
         infoText = text("", 13f, 0xFF8890B0.toInt())
         col.addView(infoText, lp(top = 24))
         return ScrollView(this).apply { addView(col) }
@@ -338,6 +362,7 @@ class MainActivity : Activity(), LedLink.Listener {
             LedLink.State.READY -> "🟢  ${name ?: "Strip"} · ${info?.width ?: "?"}×${info?.height ?: "?"}"
         }
         connectBtn.text = if (state == LedLink.State.IDLE) "Connect" else "Disconnect"
+        status.text = status.text.toString() + if (state == LedLink.State.IDLE) "  · tap to connect" else ""
         if (state == LedLink.State.READY && info != null) {
             draw.setSize(info.width, info.height)
             if (info.light in 1..15) lightBar.progress = info.light - 1

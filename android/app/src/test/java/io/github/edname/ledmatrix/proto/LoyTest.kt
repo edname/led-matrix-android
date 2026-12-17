@@ -74,4 +74,28 @@ class LoyTest {
         val (w, h, s) = Loy.gifInfo(File("src/main/assets/gifs/snowman-christmas-96x20.gif").readBytes())
         assertEquals(96, w); assertEquals(20, h); assertEquals(20, s)
     }
+
+    @Test fun pictureCoversEveryCellOnce() {
+        val w = 96; val h = 20
+        val px = IntArray(w * h).also { it[0] = 0xFF0000; it[1] = 0xFF0000; it[w * h - 1] = 0x0000FF }
+        val packets = Loy.picture(px, w, h)
+        // 1917 black cells → 15 packets of ≤ 128, plus one red and one blue packet
+        assertEquals(17, packets.size)
+        var cells = 0
+        for (p in packets) {
+            val body = Loy.tlvs(p)[0].second
+            val color = (body[1].toInt() and 0xFF) or ((body[2].toInt() and 0xFF) shl 8) or ((body[3].toInt() and 0xFF) shl 16)
+            val x0 = body[4].toInt() and 0xFF; val y0 = body[6].toInt() and 0xFF
+            val x1 = body[8].toInt() and 0xFF; val y1 = body[10].toInt() and 0xFF
+            val rowBytes = (x1 - x0 + 8) / 8
+            for (r in 0..(y1 - y0)) for (c in 0..(x1 - x0)) {
+                if ((body[12 + r * rowBytes + c / 8].toInt() shr (7 - c % 8)) and 1 == 1) {
+                    cells++
+                    val v = px[(y0 + r) * w + x0 + c]
+                    assertEquals(Loy.rgb((v shr 16) and 0xFF, (v shr 8) and 0xFF, v and 0xFF), color)
+                }
+            }
+        }
+        assertEquals(w * h, cells)
+    }
 }

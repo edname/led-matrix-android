@@ -21,8 +21,17 @@ Behaviour:
   "Back to the movie" re-sends `pgm_play` for slot 1.
 - **Big drawing mode:** only the Draw tab follows the phone's rotation (`SCREEN_ORIENTATION_SENSOR`, works even with
   auto-rotate off); the other tabs stay portrait so a movie is never interrupted by accident. Turned sideways, the same
-  `DrawView` (with its pixels) moves into a full-screen layout: canvas across the whole width, one row of colours and
-  one row of tools, system bars hidden, padded for a camera cut-out. Turning back restores the normal screen.
+  `DrawView` (with its pixels) moves into a full-screen layout: the canvas fills all the space (cells stretched, not
+  square) above one row of colours and tool icons; system bars hidden, padded for a camera cut-out. Turning back
+  restores the normal screen.
+- **Restoring the picture:** a remote-control button switches the strip to one of its factory animations, which then
+  paints over the drawing (observed by the owner). A new stroke after ≥ 2.5 s without drawing, or after any
+  unsolicited device message, first sends `game 16` and then the whole picture (`Loy.picture`: every cell with its
+  final colour, black included, ≤ 128 points per packet — about 17 packets for 96×20). No black clear first, so an
+  intact picture does not flicker. Whether `game 16` stops a running remote animation is still to be confirmed on
+  hardware.
+- **Connection:** the top bar only shows the status (tap it to reconnect when disconnected); Connect/Disconnect is on
+  the Strip tab, so a child cannot disconnect by accident.
 - Strokes are interpolated cell by cell between touch events, so fast finger movements leave no gaps.
 - **Movies:** the GIF size must match the strip (96×20 for the built-in ones). Uploaded to program slot 1
   (`programFrames`, one ACK per frame, one retry), duration (`time_sync`) taken from the GIF frame delays, then
@@ -45,6 +54,11 @@ cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug
   app, wait for "🟢 YS… · 96×20", then try each tab.
 
 ## Versions
+
+**0.3.0** – full-screen canvas in landscape, Connect/Disconnect moved to the Strip tab, picture restored after a
+remote-control animation.
+- Verified: 14 unit tests (new: `Loy.picture` covers every cell exactly once with the right colour), lint 0 errors,
+  emulator (Android 10). Not yet on hardware.
 
 **0.2.0** – big drawing mode in landscape (for children), unbroken fast strokes.
 - Verified on the Android 10 emulator: rotate on the Draw tab → full-screen canvas, colours and tools work, the

@@ -89,6 +89,19 @@ object Loy {
         return byteArrayOf(0x32) + tlvLen(body.size) + body
     }
 
+    /**
+     * A whole picture as rt_draw bitmap packets: every cell gets its colour, black included, ≤ [perPacket] points per
+     * packet (the vendor app sends at most 129). [pixels] are 0xRRGGBB, row by row; 0 = off.
+     */
+    fun picture(pixels: IntArray, w: Int, h: Int, perPacket: Int = 128): List<ByteArray> {
+        val byColor = LinkedHashMap<Int, MutableList<Pair<Int, Int>>>()
+        for (y in 0 until h) for (x in 0 until w) {
+            val v = pixels.getOrElse(y * w + x) { 0 }
+            byColor.getOrPut(rgb((v shr 16) and 0xFF, (v shr 8) and 0xFF, v and 0xFF)) { mutableListOf() } += x to y
+        }
+        return byColor.flatMap { (c, pts) -> pts.chunked(perPacket).map { drawPoints(c, it) } }
+    }
+
     /** Playlist: model 0 plays the list, model 1 loops the single program at `index` of the list. */
     fun pgmPlay(model: Int, ids: List<Int>, index: Int = 255): ByteArray =
         byteArrayOf(0x36) + tlvLen(ids.size + 2) + build { b(model, index); ids.forEach { b(it - 1) } }

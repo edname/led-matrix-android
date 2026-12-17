@@ -175,7 +175,11 @@ class LedLink(ctx: Context, private val listener: Listener) {
     private fun onData(v: ByteArray) {
         for (f in assembler.feed(v)) {
             if (f.isAck) frames.offer(f)
-            else Log.i(TAG, "device message type=${f.type} ${f.payload.joinToString(" ") { "%02x".format(it) }}")
+            else {
+                // Something changed on the device by itself (e.g. the playlist): the drawing may be gone.
+                interrupted = true
+                Log.i(TAG, "device message type=${f.type} ${f.payload.joinToString(" ") { "%02x".format(it) }}")
+            }
         }
     }
 
@@ -228,7 +232,30 @@ class LedLink(ctx: Context, private val listener: Listener) {
     fun startDrawing() {
         if (state != State.READY) return
         val w = info?.width ?: 96; val h = info?.height ?: 20
+        lastDrawAt = System.currentTimeMillis(); interrupted = false
         worker.execute { send(Loy.drawMode); send(Loy.fillRect(0, 0, 0, w - 1, h - 1)) }
+    }
+
+    @Volatile private var lastDrawAt = 0L
+    @Volatile private var interrupted = false
+
+    /**
+     * Called when a new stroke starts. A remote-control button can switch the strip to one of its animations, which
+     * then paints over our picture. So after a pause (or an unsolicited device message) we switch back to free-draw
+     * mode and send the whole picture again, every cell with its final colour (black included), without clearing first,
+     * so an intact picture does not flicker. [pixels] are 0xRRGGBB, row by row.
+     */
+    fun resyncDrawing(pixels: IntArray, w: Int, h: Int) {
+        if (state != State.READY) return
+        val now = System.currentTimeMillis()
+        val due = interrupted || now - lastDrawAt > RESYNC_IDLE_MS
+        lastDrawAt = now
+        if (!due) return
+        interrupted = false
+        worker.execute {
+            send(Loy.drawMode)
+            Loy.picture(pixels, w, h).forEach { send(it) }
+        }
     }
 
     // Drawn points are collected per colour and sent in batches of ≤ 128, so the finger never waits for BLE.
@@ -237,6 +264,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
 
     fun drawPixel(x: Int, y: Int, color: Int) {
         if (state != State.READY) return
+        lastDrawAt = System.currentTimeMillis()
         synchronized(pending) {
             pending.values.forEach { it.remove(x to y) }
             pending.getOrPut(color) { LinkedHashSet() }.add(x to y)
@@ -295,5 +323,9 @@ class LedLink(ctx: Context, private val listener: Listener) {
 
     fun play(slot: Int = 1) { if (state == State.READY) worker.execute { playSlot(slot) } }
 
-    companion object { const val TAG = "LedLink" }
+    companion object {
+        const val TAG = "LedLink"
+        /** A new stroke after this long without drawing re-sends the whole picture (see [resyncDrawing]). */
+        const val RESYNC_IDLE_MS = 2500L
+    }
 }

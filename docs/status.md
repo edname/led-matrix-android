@@ -70,7 +70,19 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
 - Draw tab in landscape → full-screen canvas with large colour and tool buttons; strokes interpolated — [app.md](app.md).
 - **Verified:** emulator (Android 10), lint 0 errors, 13 unit tests. Not yet tried on the phone with the strip.
 
+### Android app 0.3.0
+
+- Requests: the child pressed Disconnect by accident → button moved to the Strip tab; in landscape the canvas should
+  use the whole screen → stretched full-screen canvas.
+- Observed by the owner: after a remote-control button starts a factory animation, drawing still appears on top of
+  it, but each loop of the animation wipes the drawing. Fix: re-enter `game 16` and re-send the whole picture on the
+  next stroke after a pause or a device message — [app.md](app.md). The vendor app has no such protection (its
+  `dispatch … ignore_pgm_cmd` is only used for Wi-Fi next/previous program).
+- **Verified:** 14 unit tests, lint 0 errors, emulator. Not yet on hardware.
+
 ## Open questions
+
+- Does `game 16` stop an animation started from the remote? Does the remote send any BLE notification (`loy_ble.py listen 30` while pressing it)?
 
 - Does the `play 1` setting (program in slot 1) survive a power cycle (unplugging the matrix)?
 - Voice feature: where are phrase animations stored (separate program slots? `pgm_key`?), and how can it be disabled or mapped to custom animations?

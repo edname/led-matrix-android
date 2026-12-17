@@ -1,0 +1,1 @@
+Big drawing mode now fills the whole screen. Connect/Disconnect moved to the Strip tab so it cannot be pressed by accident. The picture is restored when a remote-control animation has painted over it.
