@@ -59,9 +59,10 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
 
 ### Public repository
 
-- Prepared as the public GitHub repository `edname/led-matrix-android` (GPL-3.0, English only): the vendor APK, its decompiled code and BLE capture logs stay local (`.gitignore`); "Olaf" renamed to a generic snowman; device serial and local addresses removed.
+- Published 2026-12-17 as the public GitHub repository https://github.com/edname/led-matrix-android (GPL-3.0, English only): the vendor APK, its decompiled code and BLE capture logs stay local (`.gitignore`); "Olaf" renamed to a generic snowman; device serial and local addresses removed.
 - Android app renamed to "LED Matrix", package `io.github.edname.ledmatrix`, version 0.1.0, English UI; F-Droid-style build (unsigned release, `vcsInfo.include = false`, no dependency blob), own release key, `scripts/release.sh`, fastlane listing with screenshots — [release.md](release.md).
 - **Verified:** 13 unit tests, lint 0 errors, emulator screenshots of all three tabs.
+- Tag `v0.1.0`; signed `dist/led-matrix-0.1.0.apk` (certificate SHA-256 `4b8abc5a…f49a`) to be attached to the GitHub release by hand.
 
 ## Open questions
 
