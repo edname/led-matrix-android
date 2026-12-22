@@ -30,6 +30,8 @@ over Bluetooth Low Energy.
   sparkle, scroll, blink); the strip keeps looping it without the phone.
 - **Colouring book**: white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star)
   to colour in; the outlines cannot be painted over, and a fill tool colours a whole area with one tap.
+- **Your photo, GIF or video** (up to 10 s): drag a frame over the part you want, see the preview, send it to the strip.
+  The picture is converted on the phone and goes nowhere else.
 - **GIFs**: upload a built-in animation to the panel with one tap; it keeps looping after the phone disconnects.
   Built in: a Christmas bedtime story, a snowman's Christmas and a rainbow test.
 - **Brightness** (1–15) and **power** on/off.

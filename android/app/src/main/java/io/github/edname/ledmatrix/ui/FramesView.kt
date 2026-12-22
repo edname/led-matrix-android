@@ -42,9 +42,9 @@ class FramesView(context: Context) : View(context) {
         val f = frames[((SystemClock.uptimeMillis() - start) / delayMs % frames.size).toInt()]
         val cw = width / cols.toFloat(); val ch = height / rows.toFloat()
         for (y in 0 until rows) for (x in 0 until cols) {
-            val v = f[y * cols + x].toInt()
+            val v = palette[f[y * cols + x].toInt() and 0xFF]
             if (v == 0) continue
-            paint.color = 0xFF000000.toInt() or palette[v]
+            paint.color = 0xFF000000.toInt() or v
             c.drawRect(x * cw + 0.5f, y * ch + 0.5f, (x + 1) * cw - 0.5f, (y + 1) * ch - 0.5f, paint)
         }
         if (frames.size > 1) postInvalidateDelayed(delayMs)        // stops by itself while the tab is hidden

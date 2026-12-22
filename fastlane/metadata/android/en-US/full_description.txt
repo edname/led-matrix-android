@@ -6,6 +6,7 @@ LED Matrix controls the cheap Bluetooth LED matrix panels and strips sold with t
 <li><b>Colouring book</b>: white outlines of animals and things to colour in, with a one-tap fill tool.</li>
 <li><b>Live music</b>: the phone listens and the strip dances to it. Sound never leaves the phone.</li>
 <li><b>Animated text</b>: your own sign with six animations, looped by the strip.</li>
+<li><b>Your own photo, GIF or video</b>: choose a file, drag the frame over the part you want, check the preview and send it.</li>
 <li><b>GIFs</b>: upload a built-in animation (a Christmas bedtime story, a snowman's Christmas, a rainbow) with one tap; the panel keeps looping it after the phone disconnects.</li>
 <li><b>Brightness</b> (1–15) and power on/off.</li>
 <li>Reads the panel size, model and firmware.</li>

@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -38,12 +39,15 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import io.github.edname.ledmatrix.anim.Gif
+import io.github.edname.ledmatrix.anim.PhotoGif
+import io.github.edname.ledmatrix.anim.Picture
 import io.github.edname.ledmatrix.anim.Sound
 import io.github.edname.ledmatrix.anim.TextAnim
 import io.github.edname.ledmatrix.anim.Visuals
 import io.github.edname.ledmatrix.audio.Mic
 import io.github.edname.ledmatrix.ble.LedLink
 import io.github.edname.ledmatrix.proto.Loy
+import java.util.concurrent.Executors
 
 /**
  * One screen: connection status on top, five tabs at the bottom – Draw, GIFs, Text, Music, Settings. Views are built in code.
@@ -151,7 +155,7 @@ class MainActivity : Activity(), LedLink.Listener {
     }
 
     override fun onStop() { stopMusic(); super.onStop() }     // the microphone only works while the app is on screen
-    override fun onDestroy() { link.stop(); super.onDestroy() }
+    override fun onDestroy() { photoRun++; media.shutdownNow(); link.stop(); super.onDestroy() }
 
     private fun showTab(i: Int) {
         currentTab = i
@@ -333,6 +337,7 @@ class MainActivity : Activity(), LedLink.Listener {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
         val (label, bar) = progressRow(col)
         progress = bar; progressText = label
+        col.addView(photoCard(label, bar), lp(top = 12))
         for (m in movies) {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; background = round(card); setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -354,6 +359,117 @@ class MainActivity : Activity(), LedLink.Listener {
             col.addView(box, lp(top = 12))
         }
         return ScrollView(this).apply { addView(col) }
+    }
+
+    // ---- photo, GIF or video from the phone ----
+
+    private lateinit var photoEditor: LinearLayout
+    private lateinit var photoInfo: TextView
+    private lateinit var photoPreview: FramesView
+    private lateinit var crop: CropView
+    private lateinit var zoomBar: SeekBar
+    private val media = Executors.newSingleThreadExecutor()
+    private var clip: List<Picture> = emptyList()
+    private var photoGif: PhotoGif.Result? = null
+    private var vivid = true
+    /** Grows with every change; results of older changes are thrown away. */
+    @Volatile private var photoRun = 0
+    private val makePhoto = Runnable { makePhoto() }
+
+    private fun photoCard(label: TextView, bar: ProgressBar): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = round(card); setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        box.addView(text("From your phone", 17f))
+        box.addView(button("🖼️ Choose a photo, GIF or video") { pickMedia() }, lp(top = 8))
+        photoInfo = text("", 14f, 0xFFB0B8E0.toInt()).apply { visibility = View.GONE }
+        box.addView(photoInfo, lp(top = 8))
+
+        photoEditor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        crop = CropView(this).apply { contentDescription = "Picture with the part shown on the strip" }
+        photoEditor.addView(crop, lp(h = dp(220), top = 8))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(text("🔍", 18f))
+        zoomBar = SeekBar(this).apply {
+            max = 100; contentDescription = "Zoom"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) crop.zoom = p / 100f }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        row.addView(zoomBar, LinearLayout.LayoutParams(0, dp(44), 1f))
+        val colors = button("") {}
+        fun mark() { colors.text = if (vivid) "🎨 Vivid" else "🎨 Natural" }
+        colors.setOnClickListener { vivid = !vivid; mark(); photoChanged() }
+        mark()
+        row.addView(colors, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+        photoEditor.addView(row, lp(top = 8))
+        crop.onZoom = { zoomBar.progress = (it * 100).toInt() }
+        crop.onChange = { photoChanged() }
+        photoPreview = FramesView(this)
+        photoEditor.addView(photoPreview, lp(top = 8))
+        photoEditor.addView(button("▶ Show on the strip") {
+            photoGif?.let { send(it.gif, it.seconds, "your picture", label, bar) } ?: toast("Still preparing the picture…")
+        }, lp(top = 10))
+        box.addView(photoEditor)
+        return box
+    }
+
+    @Suppress("DEPRECATION") // Activity API; the system picker needs no storage permission
+    private fun pickMedia() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+        runCatching { startActivityForResult(i, REQ_MEDIA) }.onFailure { toast("No app to choose pictures with") }
+    }
+
+    private fun loadMedia(uri: Uri) {
+        val run = ++photoRun
+        photoEditor.visibility = View.GONE
+        photoInfo.text = "Opening…"; photoInfo.visibility = View.VISIBLE
+        media.execute {
+            val r = runCatching {
+                Media.load(this, uri) { done, total ->
+                    if (run != photoRun) throw InterruptedException()     // another file was chosen or the app closed
+                    runOnUiThread { if (run == photoRun) photoInfo.text = "Opening… ${done * 100 / total} %" }
+                }
+            }
+            runOnUiThread {
+                if (run != photoRun) return@runOnUiThread
+                val p = r.getOrNull()
+                if (p == null) { photoInfo.text = "This file cannot be opened"; return@runOnUiThread }
+                clip = p
+                val (w, h) = stripSize()
+                photoEditor.visibility = View.VISIBLE
+                crop.setPicture(p[0], w, h)
+                zoomBar.progress = (crop.zoom * 100).toInt()
+            }
+        }
+    }
+
+    /** Prepares the picture again shortly after the last change, not on every step of a drag. */
+    private fun photoChanged() {
+        photoRun++; photoGif = null
+        crop.removeCallbacks(makePhoto); crop.postDelayed(makePhoto, 120)
+    }
+
+    private fun makePhoto() {
+        if (clip.isEmpty()) return
+        val run = photoRun; val src = clip; val f = crop.frame(); val strong = vivid
+        val (w, h) = stripSize()
+        media.execute {
+            if (run != photoRun) return@execute
+            val r = PhotoGif.make(src.map { p ->
+                PhotoGif.shrink(p, f.left, f.top, f.width(), w, h).let { if (strong) PhotoGif.vivid(it) else it }
+            }, w, h)
+            runOnUiThread {
+                if (run != photoRun) return@runOnUiThread
+                photoGif = r
+                photoPreview.play(r.frames, r.palette, w, h, r.delayMs)
+                val kind = if (src.size > 1) "Animation, ${r.seconds} s" else "Picture"
+                photoInfo.text = "$kind, ${(r.gif.size + 1023) / 1024} KB. Drag the frame, pinch to zoom."
+            }
+        }
     }
 
     private fun progressRow(col: LinearLayout): Pair<TextView, ProgressBar> {
@@ -651,6 +767,7 @@ class MainActivity : Activity(), LedLink.Listener {
         status.text = status.text.toString() + if (state == LedLink.State.IDLE) "  · tap to connect" else ""
         if (state == LedLink.State.READY && info != null) {
             draw.setSize(info.width, info.height)
+            if (clip.isNotEmpty()) crop.setStrip(info.width, info.height)
             updateText()
             if (info.light in 1..15) lightBar.progress = info.light - 1
             infoText.text = info.text.split(",").let { p ->
@@ -687,6 +804,7 @@ class MainActivity : Activity(), LedLink.Listener {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(code, result, data)
         if (code == REQ_BT && link.bluetoothOn) link.start()
+        if (code == REQ_MEDIA && result == RESULT_OK) data?.data?.let { loadMedia(it) }
     }
 
     /** Index 0 is the background, 1..[TEXT_COLORS] the colours of the Text tab. */
@@ -696,6 +814,7 @@ class MainActivity : Activity(), LedLink.Listener {
         const val REQ_PERM = 1
         const val REQ_BT = 2
         const val REQ_MIC = 3
+        const val REQ_MEDIA = 4
         const val RAINBOW = 0
         const val TEXT_COLORS = 9
         /** Keeps the animation at a size the strip is known to accept (about 50 KB). */

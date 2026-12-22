@@ -78,10 +78,10 @@ class TextAnimTest {
         }
     }
 
-    /** A small independent GIF reader: opaque frames, possibly partial, with a 16-colour global table. */
-    private fun decode(g: ByteArray): List<ByteArray> {
+    /** A small independent GIF reader: opaque frames, possibly partial, with a global table. */
+    internal fun decode(g: ByteArray): List<ByteArray> {
         fun u(i: Int) = g[i].toInt() and 0xFF
-        var i = 13 + 48
+        var i = 13 + 3 * (2 shl (u(10) and 7))
         val out = mutableListOf<ByteArray>()
         fun le(k: Int) = u(k) or (u(k + 1) shl 8)
         val gw = le(6)

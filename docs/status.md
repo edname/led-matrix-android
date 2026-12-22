@@ -101,6 +101,22 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
 
 - 0.6.1: tabs renamed at the owner's request, Movies → GIFs and Strip → Settings.
 
+### Own photos, GIFs and videos (2026-12-22, Android app 0.7.0)
+
+- Request: compare with the vendor app and take over what is missing; this was the biggest gap.
+- **Verified:** 36 unit tests, lint 0 errors, emulator — [app.md](app.md). Not yet on hardware.
+
+### What the vendor app has and ours does not (read from its code, 2026-12-22)
+
+- Several programs in a playlist (up to 60 slots; `pgm_play model 0`), saved drafts.
+- Own animations for remote buttons, voice phrases and car signals (slots 67–71; needs the vendor's accessory).
+- Rotation (`2F`), Bluetooth password (`pwd`), up to 8 screen partitions, text fonts and backgrounds, online gallery.
+- Clock (`ani_num`): the vendor app shows it only if `dev_info` lists `CLOCK:`; the tested strip does not.
+- Brightness by time of day (`light type 1`) exists in the encoder; no screen for it was found.
+- Ideas from Ape Labs lighting apps: strobe while a button is held, preset folders, PIN lock.
+- Uploads probably wear the flash, so a rotation should live in several slots instead of being re-sent
+  (advice from the [loy-pixel](https://github.com/WahdanZ/loy-pixel) project, which targets similar 64×64 displays).
+
 ## Open questions
 
 - What is the largest GIF the strip accepts? 54 KB works; long scrolling texts can reach about 150 KB.
@@ -116,4 +132,5 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
 
 1. Install the Android app on a phone (vendor app closed, Mac scripts not running — the device accepts only one connection) and test: connect, draw, upload a film, brightness, power.
 2. Power-cycle check: unplug and replug the matrix → `loy_ble.py query` (are slot 1 and `pgm_play model=1 index=0` preserved?).
-3. Later: creating custom animations on the phone (drawing → frame → GIF); mapping remote buttons to our animations.
+3. Saved creations (drawings, texts, pictures) in several slots, played in turn.
+4. Own animations on remote buttons and voice phrases; rotation, night brightness, password; try the clock command.
