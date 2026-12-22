@@ -86,7 +86,15 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
 - 12 figures on 4 pages, locked outlines, plus a fill (bucket) tool — [app.md](app.md).
 - **Verified:** emulator, lint 0 errors, 14 unit tests. Not yet on hardware.
 
+### Android app 0.5.0 – animated text
+
+- Request: type a text and let its letters come and go one by one, in a loop, like a small advertising sign.
+- New Text tab: GIF built on the phone, uploaded to slot 1 and looped by the strip — [app.md](app.md).
+- **Verified:** 21 unit tests, lint 0 errors, emulator. Not yet on hardware.
+
 ## Open questions
+
+- What is the largest GIF the strip accepts? 54 KB works; long scrolling texts can reach about 150 KB.
 
 - Does `game 16` stop an animation started from the remote? Does the remote send any BLE notification (`loy_ble.py listen 30` while pressing it)?
 

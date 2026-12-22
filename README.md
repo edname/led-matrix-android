@@ -22,6 +22,8 @@ over Bluetooth Low Energy.
 
 - **Live drawing** with your finger — pixels appear on the panel immediately. 10 colours, eraser, thick/thin brush.
   Turn the phone sideways for a **big full-screen canvas** — easy for children.
+- **Animated text**: type your own sign, pick a colour or rainbow and one of six animations (fly in, one by one, drop,
+  sparkle, scroll, blink); the strip keeps looping it without the phone.
 - **Colouring book**: white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star)
   to colour in; the outlines cannot be painted over, and a fill tool colours a whole area with one tap.
 - **Movies**: upload an animated GIF to the panel with one tap; it keeps looping after the phone disconnects.
@@ -32,7 +34,8 @@ over Bluetooth Low Energy.
 
 ## Install
 
-Download the APK from [Releases](../../releases). F-Droid is planned.
+Download the APK from [Releases](../../releases), or add `https://github.com/edname/led-matrix-android` to
+[Obtainium](https://obtainium.imranr.dev) to get updates. F-Droid is planned.
 Android 10 or newer with Bluetooth LE. Close the vendor app first: the panel accepts only one connection.
 
 ## Tested hardware

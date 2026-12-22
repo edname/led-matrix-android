@@ -303,13 +303,12 @@ class LedLink(ctx: Context, private val listener: Listener) {
         worker.execute { send(Loy.fillRect(0, 0, 0, w - 1, h - 1)) }
     }
 
-    /** Uploads a GIF to program slot [slot] and makes the strip loop it (pgm_play model 1). */
-    fun uploadGif(gif: ByteArray, slot: Int = 1, done: (Boolean) -> Unit) {
+    /** Uploads a GIF ([seconds] long) to program slot [slot] and makes the strip loop it (pgm_play model 1). */
+    fun uploadGif(gif: ByteArray, slot: Int = 1, seconds: Int = Loy.gifInfo(gif).third, done: (Boolean) -> Unit) {
         if (state != State.READY) return done(false)
         val w = info?.width ?: 96; val h = info?.height ?: 20
         worker.execute {
-            val secs = Loy.gifInfo(gif).third
-            val list = Loy.programFrames(Loy.gifProgram(gif, w, h, idPro = slot, timeSync = secs), sno)
+            val list = Loy.programFrames(Loy.gifProgram(gif, w, h, idPro = slot, timeSync = seconds), sno)
             sno += list.size
             var ok = true
             for ((i, fr) in list.withIndex()) {
