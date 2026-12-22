@@ -4,6 +4,7 @@ LED Matrix controls the cheap Bluetooth LED matrix panels and strips sold with t
 <ul>
 <li><b>Draw live</b> with your finger: every pixel appears on the panel immediately. 10 colours, eraser, thick or thin brush, clear. Turn the phone sideways for a big full-screen canvas.</li>
 <li><b>Colouring book</b>: white outlines of animals and things to colour in, with a one-tap fill tool.</li>
+<li><b>Live music</b>: the phone listens and the strip dances to it. Sound never leaves the phone.</li>
 <li><b>Animated text</b>: your own sign with six animations, looped by the strip.</li>
 <li><b>Movies</b>: upload a built-in animation (a Christmas bedtime story, a snowman's Christmas, a rainbow) with one tap; the panel keeps looping it after the phone disconnects.</li>
 <li><b>Brightness</b> (1–15) and power on/off.</li>

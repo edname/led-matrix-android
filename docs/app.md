@@ -15,7 +15,11 @@ Controls the matrix without the vendor app and without any connection to the ven
 | `anim/Gif.kt` | Animated GIF writer (16 colours, no transparency, only the changed rectangle of each frame) |
 | `ui/TextRaster.kt` | Text → letter bitmaps with the phone's bold font, as large as fits; long text is split into pages |
 | `ui/FramesView.kt` | Animated preview of the frames |
-| `ui/MainActivity.kt` | One screen with four tabs: Draw, Movies, Text, Strip. Views are built in code |
+| `audio/Mic.kt` | Microphone thread (44.1 kHz mono, 1024 samples at a time); samples are analysed and dropped |
+| `anim/Spectrum.kt` | FFT → 32 bands, loudness, bass, beat, waveform; automatic volume. Plain Kotlin, unit-tested |
+| `anim/Visual.kt` | Music visuals, at most four colours each. Plain Kotlin, unit-tested |
+| `proto/LiveDiff.kt` | What the strip shows vs. the wanted picture → the next packet (changed cells of one colour) |
+| `ui/MainActivity.kt` | One screen with five tabs: Draw, Movies, Text, Music, Strip. Views are built in code |
 | `assets/gifs/` | Built-in movies (copies of `gifs/*.gif`) |
 | `test/.../LoyTest.kt` | Golden frames: the exact bytes the real strip acknowledged |
 
@@ -52,6 +56,11 @@ Behaviour:
   letters, builds the frames (80 ms each), encodes a GIF and uploads it to slot 1 like a movie, replacing it; the strip
   loops it by itself. The length is always a multiple of 2 s because the program duration (`time_sync`) is in whole
   seconds. Text that does not fit at a readable size is shown page by page. The last text and settings are remembered.
+- **Music:** the microphone drives a live picture in free-draw mode (`game 16`): *Bars*, *Mirror*, *Wave*, *River*,
+  *Hearts*, *Dance*, *Sparks*, *Auto* (changes on a beat about every 15 s), four colour sets, sensitivity. Up to 3
+  unconfirmed packets are on their way at once (`LedLink.startLive`); every packet is made from the newest picture, so a
+  slow connection lowers the update rate but adds no delay. Unconfirmed cells are sent again. Leaving the tab or the app
+  stops the microphone and brings back the program in slot 1. `RECORD_AUDIO` is asked for only on "Start listening".
 - **Strip:** brightness 1–15 (`06`), power on/off (`04`), model and firmware from `dev_info`.
 - Permissions: Android 12+ `BLUETOOTH_SCAN` (`neverForLocation`) and `BLUETOOTH_CONNECT`; Android 10–11 location
   (the system requires it for BLE scans).
@@ -69,6 +78,12 @@ cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug
   app, wait for "🟢 YS… · 96×20", then try each tab.
 
 ## Versions
+
+**0.6.0** – Music tab: live visuals from the microphone.
+- Verified: 28 unit tests (new: silence stays dark, tones light their own band, 120 bpm beat found, every visual moves
+  and fits other sizes, the live diff always ends with the wanted picture), lint 0 errors; emulator: permission, start
+  and stop, microphone released when the app is left. On the real strip from a Mac: 43 live packets/s, none lost
+  ([protocol.md](protocol.md)). The app itself with real music on the strip: not yet.
 
 **0.5.0** – Text tab: the user's own animated sign.
 - Verified: 21 unit tests (new: GIF decoded back to the same frames by an independent reader, letters come and go one

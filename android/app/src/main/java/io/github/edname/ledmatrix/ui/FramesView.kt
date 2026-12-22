@@ -23,6 +23,14 @@ class FramesView(context: Context) : View(context) {
         requestLayout(); invalidate()
     }
 
+    /** Shows one live frame. */
+    fun show(frame: ByteArray, palette: IntArray, cols: Int, rows: Int) {
+        val resized = cols != this.cols || rows != this.rows
+        frames = listOf(frame); this.palette = palette; this.cols = cols; this.rows = rows
+        if (resized) requestLayout()
+        invalidate()
+    }
+
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
         setMeasuredDimension(w, w * rows / cols)
@@ -39,6 +47,6 @@ class FramesView(context: Context) : View(context) {
             paint.color = 0xFF000000.toInt() or palette[v]
             c.drawRect(x * cw + 0.5f, y * ch + 0.5f, (x + 1) * cw - 0.5f, (y + 1) * ch - 0.5f, paint)
         }
-        postInvalidateDelayed(delayMs)        // stops by itself while the tab is hidden
+        if (frames.size > 1) postInvalidateDelayed(delayMs)        // stops by itself while the tab is hidden
     }
 }

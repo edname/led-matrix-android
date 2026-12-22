@@ -10,6 +10,8 @@ without the vendor app, without an account and without internet.
 
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="720" alt="Big drawing mode with the phone turned sideways">
 
+<img src="docs/images/music.gif" width="720" alt="Four of the music visuals: bars, mirror, hearts and dancing people">
+
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="720" alt="Colouring book: outlines of a bear, a puppy and a cat, coloured in">
 
 ## Why
@@ -22,6 +24,8 @@ over Bluetooth Low Energy.
 
 - **Live drawing** with your finger — pixels appear on the panel immediately. 10 colours, eraser, thick/thin brush.
   Turn the phone sideways for a **big full-screen canvas** — easy for children.
+- **Live music**: the phone listens and the strip dances — bars, mirror, wave, hearts, dancing people, sparks and more.
+  Sound is only analysed on the phone, never recorded or sent.
 - **Animated text**: type your own sign, pick a colour or rainbow and one of six animations (fly in, one by one, drop,
   sparkle, scroll, blink); the strip keeps looping it without the phone.
 - **Colouring book**: white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star)

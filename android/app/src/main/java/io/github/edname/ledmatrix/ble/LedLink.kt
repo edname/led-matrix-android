@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.github.edname.ledmatrix.proto.LiveDiff
 import io.github.edname.ledmatrix.proto.Loy
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -198,21 +199,27 @@ class LedLink(ctx: Context, private val listener: Listener) {
         return writeDone.tryAcquire(2, TimeUnit.SECONDS) && writeOk
     }
 
-    private fun sendFrame(fr: ByteArray, timeoutMs: Long): Loy.Frame? {
-        val frSno = (fr[6].toInt() and 0xFF) or ((fr[7].toInt() and 0xFF) shl 8)
+    private fun writeFrame(fr: ByteArray): Boolean {
         val size = minOf(Loy.WRITE_CHUNK, maxOf(20, mtu - 3))
         var i = 0
         while (i < fr.size) {
             val part = fr.copyOfRange(i, minOf(fr.size, i + size))
-            if (!write(part)) { Thread.sleep(30); if (!write(part)) return null }
+            if (!write(part)) { Thread.sleep(30); if (!write(part)) return false }
             i += size
         }
+        return true
+    }
+
+    private fun sendFrame(fr: ByteArray, timeoutMs: Long): Loy.Frame? {
+        val frSno = (fr[6].toInt() and 0xFF) or ((fr[7].toInt() and 0xFF) shl 8)
+        if (!writeFrame(fr)) return null
         val end = System.currentTimeMillis() + timeoutMs
         while (true) {
             val left = end - System.currentTimeMillis()
             if (left <= 0) return null
             val f = frames.poll(left, TimeUnit.MILLISECONDS) ?: return null
             if (f.sno == frSno) return f
+            liveAck(f)
         }
     }
 
@@ -328,11 +335,82 @@ class LedLink(ctx: Context, private val listener: Listener) {
         return send(Loy.pgmPlay(1, ids, ids.indexOf(slot)))?.ok == true
     }
 
+    // ---- live picture (music) ----
+
+    @Volatile private var liveRun = 0
+    @Volatile private var livePicture: IntArray? = null
+    /** Live packets confirmed by the strip since [startLive]. */
+    @Volatile var liveConfirmed = 0; private set
+
+    // Worker thread only:
+    private class Sent(val packet: LiveDiff.Packet, val at: Long)
+    private val inFlight = LinkedHashMap<Int, Sent>()
+    private var window = LIVE_WINDOW
+    private var diff: LiveDiff? = null
+    private var liveEntered = 0L
+
+    /**
+     * Free-draw mode for a picture that changes all the time ([showLive]). A confirmation takes 60–90 ms, so up to
+     * [LIVE_WINDOW] packets are on their way at once, like in the vendor app; each is made from the newest picture.
+     */
+    fun startLive() {
+        if (state != State.READY) return
+        val w = info?.width ?: 96; val h = info?.height ?: 20
+        val run = ++liveRun
+        livePicture = null; liveConfirmed = 0; interrupted = false
+        gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        worker.execute {
+            inFlight.clear(); window = LIVE_WINDOW; diff = LiveDiff(w, h)
+            send(Loy.drawMode); liveEntered = System.currentTimeMillis()
+            liveStep(run)
+        }
+    }
+
+    /** The picture to show now, strip colours ([Loy.rgb]) row by row. Never blocks. */
+    fun showLive(pixels: IntArray) { livePicture = pixels }
+
+    fun stopLive() {
+        liveRun++
+        livePicture = null
+        gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+    }
+
+    /** One packet or a short wait, then back to the end of the queue, so brightness and other commands get through. */
+    private fun liveStep(run: Int) {
+        val d = diff ?: return
+        if (run != liveRun || state != State.READY) return
+        while (true) liveAck(frames.poll() ?: break)
+        val now = System.currentTimeMillis()
+        inFlight.entries.removeAll { (_, s) ->
+            (now - s.at > LIVE_TIMEOUT_MS).also { if (it) { d.lost(s.packet); window = maxOf(1, window - 1) } }
+        }
+        if (interrupted && now - liveEntered > RESYNC_IDLE_MS) {
+            interrupted = false; liveEntered = now
+            send(Loy.drawMode); d.reset()
+        }
+        val p = if (inFlight.size < window) livePicture?.takeIf { it.size == d.size }?.let { d.next(it) } else null
+        if (p == null) frames.poll(10, TimeUnit.MILLISECONDS)?.let { liveAck(it) }
+        else {
+            val n = sno++ and 0xFFFF
+            inFlight[n] = Sent(p, now)
+            if (!writeFrame(Loy.frame(p.payload, n))) { inFlight.remove(n); d.lost(p) }
+        }
+        worker.execute { liveStep(run) }
+    }
+
+    private fun liveAck(f: Loy.Frame) {
+        val s = inFlight.remove(f.sno) ?: return
+        if (f.ok) liveConfirmed++ else { diff?.lost(s.packet); window = 1 }
+    }
+
     fun play(slot: Int = 1) { if (state == State.READY) worker.execute { playSlot(slot) } }
 
     companion object {
         const val TAG = "LedLink"
         /** A new stroke after this long without drawing re-sends the whole picture (see [resyncDrawing]). */
         const val RESYNC_IDLE_MS = 2500L
+        /** The vendor app's sliding window (swnd_max). */
+        const val LIVE_WINDOW = 3
+        const val LIVE_TIMEOUT_MS = 800L
     }
 }

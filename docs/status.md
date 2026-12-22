@@ -92,6 +92,13 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
 - New Text tab: GIF built on the phone, uploaded to slot 1 and looped by the strip — [app.md](app.md).
 - **Verified:** 21 unit tests, lint 0 errors, emulator. Not yet on hardware.
 
+### Live music (2026-12-22, Android app 0.6.0)
+
+- Request: the phone's microphone hears the music and the strip shows different live visuals.
+- **Verified on the strip** (`loy_ble.py live-test`): 43 packets/s with 3 unconfirmed packets, all acknowledged —
+  [protocol.md](protocol.md). App: 28 unit tests, lint 0 errors, emulator — [app.md](app.md).
+- Not yet: the app with real music on the strip.
+
 ## Open questions
 
 - What is the largest GIF the strip accepts? 54 KB works; long scrolling texts can reach about 150 KB.

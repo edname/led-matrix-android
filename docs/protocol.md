@@ -102,6 +102,19 @@ Example — red points (0,0) and (1,1), SNO 7:
 aa 55 ff ff 16 00 07 00 c1 02 32 0e 00 ff 00 00 00 00 00 00 01 00 01 00 80 40 de 05
 ```
 
+### Live speed (verified 2026-12-22, `loy_ble.py live-test`, Mac)
+
+Moving equalizer bars, one packet per colour with all changed cells (more than 129 points, up to the whole screen, are
+accepted), 5 s per run:
+
+| Unconfirmed packets at once | Packets/s | Reply (median / worst) | Refused / lost |
+| --- | --- | --- | --- |
+| 1 (stop-and-wait) | 16 | 59 / 150 ms | 0 / 0 |
+| 3 (like the vendor app) | 43 | 60 / 116 ms | 0 / 0 |
+| 6 | 61 | 90 / 150 ms | 0 / 0 |
+
+3 is the best choice for live pictures: much faster than 1 and no extra delay.
+
 ## Animation and image upload (`pkts_program`)
 
 The more complex path. The structure below was first read from code; the GIF path was then verified on hardware (next section).

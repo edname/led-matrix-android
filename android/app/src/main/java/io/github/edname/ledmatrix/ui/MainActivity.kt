@@ -24,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -37,12 +38,15 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import io.github.edname.ledmatrix.anim.Gif
+import io.github.edname.ledmatrix.anim.Sound
 import io.github.edname.ledmatrix.anim.TextAnim
+import io.github.edname.ledmatrix.anim.Visuals
+import io.github.edname.ledmatrix.audio.Mic
 import io.github.edname.ledmatrix.ble.LedLink
 import io.github.edname.ledmatrix.proto.Loy
 
 /**
- * One screen: connection status on top, four tabs at the bottom – Draw, Movies, Text, Strip. Views are built in code.
+ * One screen: connection status on top, five tabs at the bottom – Draw, Movies, Text, Music, Strip. Views are built in code.
  * On the Draw tab the phone may be turned sideways: the canvas then fills the screen (big drawing mode).
  */
 class MainActivity : Activity(), LedLink.Listener {
@@ -126,13 +130,13 @@ class MainActivity : Activity(), LedLink.Listener {
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        pages += drawPage(); pages += moviePage(); pages += textPage(); pages += stripPage()
+        pages += drawPage(); pages += moviePage(); pages += textPage(); pages += musicPage(); pages += stripPage()
         pages.forEach { content.addView(it); it.visibility = View.GONE }
 
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        listOf("🖌 Draw", "🎬 Movies", "🔤 Text", "💡 Strip").forEachIndexed { i, s ->
+        listOf("🖌\nDraw", "🎬\nMovies", "🔤\nText", "🎵\nMusic", "💡\nStrip").forEachIndexed { i, s ->
             val b = Button(this).apply {
-                text = s; isAllCaps = false; textSize = 14f; isSingleLine = true; setTextColor(Color.WHITE); background = round(card)
+                text = s; isAllCaps = false; textSize = 13f; maxLines = 2; setTextColor(Color.WHITE); background = round(card)
                 setPadding(0, 0, 0, 0)
                 setOnClickListener { showTab(i) }
             }
@@ -146,10 +150,12 @@ class MainActivity : Activity(), LedLink.Listener {
         onConnectClick()
     }
 
+    override fun onStop() { stopMusic(); super.onStop() }     // the microphone only works while the app is on screen
     override fun onDestroy() { link.stop(); super.onDestroy() }
 
     private fun showTab(i: Int) {
         currentTab = i
+        if (i != 3) stopMusic(resume = i != 0)
         pages.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.GONE }
         tabs.forEachIndexed { k, b -> b.background = round(if (k == i) 0xFF2E3A6B.toInt() else card) }
         if (i == 0) { draw.clear(); link.startDrawing() }
@@ -458,6 +464,120 @@ class MainActivity : Activity(), LedLink.Listener {
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(textField.windowToken, 0)
     }
 
+    // ---- music ----
+
+    private lateinit var musicPreview: FramesView
+    private lateinit var musicBtn: Button
+    private lateinit var musicInfo: TextView
+    private var visual = Visuals.Kind.BARS
+    private var theme = 0
+    private lateinit var visuals: Visuals
+    private var visualsSize = 0 to 0
+    private val mic by lazy { Mic(this) { s, dt -> onSound(s, dt) } }
+    @Volatile private var listening = false
+    @Volatile private var sensitivity = 5
+
+    private fun musicPage(): View {
+        val prefs = getPreferences(MODE_PRIVATE)
+        visual = Visuals.Kind.entries.firstOrNull { it.name == prefs.getString("visual", null) } ?: visual
+        theme = prefs.getInt("theme", 0).coerceIn(0, THEMES.size - 1)
+        sensitivity = prefs.getInt("sensitivity", 5).coerceIn(0, 10)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        col.addView(text("Play some music near the phone and the strip dances to it.", 15f, 0xFFB0B8E0.toInt()))
+        musicPreview = FramesView(this)
+        col.addView(musicPreview, lp(top = 10))
+        musicBtn = button("") { if (listening) stopMusic() else startMusic() }
+        col.addView(musicBtn, lp(top = 12))
+        musicInfo = text("", 14f, 0xFFB0B8E0.toInt())
+        col.addView(musicInfo, lp(top = 6))
+
+        val kindButtons = mutableListOf<Button>()
+        fun mark() = kindButtons.forEachIndexed { i, b -> b.background = round(if (i == visual.ordinal) accent else 0xFFB0BEC5.toInt()) }
+        Visuals.Kind.entries.chunked(4).forEach { part ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            part.forEachIndexed { k, v ->
+                val b = button(v.label) { visual = v; prefs.edit().putString("visual", v.name).apply(); mark() }
+                    .apply { textSize = 15f; setPadding(0, 0, 0, 0) }
+                kindButtons += b
+                r.addView(b, weight(54, if (k == 0) 0 else 4, if (k == 3) 0 else 4))
+            }
+            col.addView(r, lp(top = 8))
+        }
+        mark()
+        val themeBtn = button("Colours: ${THEMES[theme].first}", 0xFFFFD54F.toInt()) {}
+        themeBtn.setOnClickListener {
+            theme = (theme + 1) % THEMES.size; themeBtn.text = "Colours: ${THEMES[theme].first}"; prefs.edit().putInt("theme", theme).apply()
+        }
+        col.addView(themeBtn, lp(top = 8))
+        col.addView(text("Sensitivity (raise it for quiet music)", 15f), lp(top = 16))
+        col.addView(SeekBar(this).apply {
+            max = 10; progress = sensitivity
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { sensitivity = p }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) { prefs.edit().putInt("sensitivity", s.progress).apply() }
+            })
+        }, lp(top = 6))
+        col.addView(text("The sound is only analysed on this phone. Nothing is recorded or sent.", 13f, 0xFF8890B0.toInt()), lp(top = 12))
+        showMusicState()
+        return ScrollView(this).apply { addView(col) }
+    }
+
+    private fun showMusicState() {
+        musicBtn.text = if (listening) "⏹ Stop" else "🎤 Start listening"
+        musicBtn.background = round(if (listening) 0xFFFF8A80.toInt() else 0xFFA5D6A7.toInt())
+        if (!listening) musicInfo.text = ""
+    }
+
+    private fun startMusic() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            return requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+        if (!mic.start()) return toast("The microphone is not available")
+        listening = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        link.startLive()
+        showMusicState()
+        content.removeCallbacks(musicTick)
+        content.post(musicTick)
+    }
+
+    /** @param resume bring back the strip's own program (movie or text) */
+    private fun stopMusic(resume: Boolean = true) {
+        if (!listening) return
+        listening = false
+        mic.stop()
+        link.stopLive()
+        if (resume) link.play(1)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        showMusicState()
+    }
+
+    /** Once a second: how fast the strip keeps up. */
+    private val musicTick = object : Runnable {
+        private var last = 0
+        override fun run() {
+            if (!listening) return
+            val n = link.liveConfirmed
+            musicInfo.text = if (link.state == LedLink.State.READY) "Listening · ${maxOf(0, n - last)} updates/s on the strip"
+                else "Listening · preview only, the strip is not connected"
+            last = n
+            content.postDelayed(this, 1000)
+        }
+    }
+
+    /** Microphone thread, about 43 times a second. */
+    private fun onSound(s: Sound, dt: Float) {
+        if (!listening) return
+        val size = stripSize()
+        if (size != visualsSize) { visuals = Visuals(size.first, size.second); visualsSize = size }
+        mic.spectrum.gateDb = -25f - 5f * sensitivity
+        val f = visuals.render(visual, s, dt)
+        val colors = THEMES[theme].second
+        val strip = IntArray(colors.size) { c -> colors[c].let { Loy.rgb(it shr 16 and 0xFF, it shr 8 and 0xFF, it and 0xFF) } }
+        link.showLive(IntArray(f.size) { strip[f[it].toInt()] })
+        runOnUiThread { if (listening) musicPreview.show(f, colors, size.first, size.second) }
+    }
+
     private fun stripPage(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
         lightText = text("Brightness", 17f)
@@ -537,6 +657,7 @@ class MainActivity : Activity(), LedLink.Listener {
                 "ID ${p.getOrNull(0) ?: "?"}\nModel ${p.getOrNull(1) ?: "?"}\nFirmware ${p.getOrNull(2) ?: "?"}"
             }
             if (pages[0].visibility == View.VISIBLE) link.startDrawing()
+            if (listening) link.startLive()
         }
     }
 
@@ -554,6 +675,9 @@ class MainActivity : Activity(), LedLink.Listener {
     @SuppressLint("MissingPermission") // hasPermissions() is checked first
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(code, perms, res)
+        if (code == REQ_MIC) {
+            if (res.firstOrNull() == PackageManager.PERMISSION_GRANTED) startMusic() else toast("Without the microphone the strip cannot hear the music")
+        }
         if (code != REQ_PERM) return
         if (!hasPermissions()) return toast("Without the Bluetooth permission the strip cannot be found")
         if (!link.bluetoothOn) startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_BT) else link.start()
@@ -571,11 +695,19 @@ class MainActivity : Activity(), LedLink.Listener {
     companion object {
         const val REQ_PERM = 1
         const val REQ_BT = 2
+        const val REQ_MIC = 3
         const val RAINBOW = 0
         const val TEXT_COLORS = 9
         /** Keeps the animation at a size the strip is known to accept (about 50 KB). */
         const val MAX_TEXT = 40
         val RAINBOW_COLORS = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+        /** Black, low, middle, high, accent ([Visuals]). */
+        val THEMES = listOf(
+            "classic" to intArrayOf(0, 0x00D040, 0xFFD800, 0xFF0000, 0xFFFFFF),
+            "ocean" to intArrayOf(0, 0x2040FF, 0x00B0FF, 0x00FFC0, 0xFFFFFF),
+            "fire" to intArrayOf(0, 0xFF2000, 0xFF7A00, 0xFFD800, 0xFFFFFF),
+            "candy" to intArrayOf(0, 0xA040FF, 0xFF40B0, 0x00B0FF, 0xFFD800),
+        )
         val SPEEDS = listOf("slow" to 0.6f, "normal" to 1f, "fast" to 1.7f)
     }
 }

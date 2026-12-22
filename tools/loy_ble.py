@@ -4,6 +4,7 @@
 Run from the project root:
     .venv/bin/python tools/loy_ble.py scan
     .venv/bin/python tools/loy_ble.py info            [--addr ADDR]
+    .venv/bin/python tools/loy_ble.py live-test       [--addr ADDR]
     .venv/bin/python tools/loy_ble.py draw-test       [--addr ADDR]
     .venv/bin/python tools/loy_ble.py clear           [--addr ADDR]
     .venv/bin/python tools/loy_ble.py light N         [--addr ADDR]
@@ -16,6 +17,7 @@ All sent and received bytes are written to captures/mac-<time>.log.
 import argparse
 import asyncio
 import sys
+import math
 import time
 from datetime import datetime
 from pathlib import Path
@@ -145,9 +147,57 @@ async def connect(addr):
     return link
 
 
+async def live_test(link, w, h, window, seconds=5.0):
+    """Streams equalizer bars; every packet holds the changed cells of one colour (at most `window` unconfirmed)."""
+    await link.send(P.cmd_game(16))
+    loop = asyncio.get_event_loop()
+    colors = [P.rgb(0, 0, 0), P.rgb(0, 208, 64), P.rgb(255, 216, 0), P.rgb(255, 0, 0)]
+    shown, flying, rtt = [None] * (w * h), {}, []
+    sent = bad = lost = turn = 0
+    start = loop.time()
+    while loop.time() - start < seconds or flying:
+        while not link.frames.empty():
+            r = link.frames.get_nowait()
+            t = flying.pop(int.from_bytes(r[6:8], "little"), None)
+            if t is not None:
+                rtt.append(loop.time() - t)
+                bad += r[10:-2] != b"\x00"
+        for k in [k for k, t in flying.items() if loop.time() - t > 1.0]:
+            del flying[k]
+            lost += 1
+        t = loop.time() - start
+        if t < seconds and len(flying) < window:
+            want = []
+            for y in range(h):
+                for x in range(w):
+                    top = (0.5 + 0.5 * math.sin(t * 5 + (x // 4) * 0.6)) * h
+                    up = h - 1 - y
+                    on = up < top and x % 4 < 3
+                    want.append(0 if not on else 1 if up < h * 0.5 else 2 if up < h * 0.8 else 3)
+            for k in range(4):
+                c = (turn + k) % 4
+                pts = [(i % w, i // w) for i in range(w * h) if want[i] == c and shown[i] != c]
+                if pts:
+                    break
+            turn = c + 1
+            if pts:
+                for x, y in pts:
+                    shown[y * w + x] = c
+                fr = P.frame(P.cmd_draw_points(colors[c], pts), link.sno)
+                flying[link.sno] = loop.time()
+                link.sno += 1
+                sent += 1
+                for part in P.chunks(fr, min(P.WRITE_CHUNK, link.c.mtu_size - 3)):
+                    await link.c.write_gatt_char(P.CHAR_WRITE, part, response=False)
+        await asyncio.sleep(0.002)
+    rtt.sort()
+    mid = f"{rtt[len(rtt) // 2] * 1000:.0f} ms, worst {rtt[-1] * 1000:.0f} ms" if rtt else "-"
+    log(f"LIVE window={window}: {sent / seconds:.1f} packets/s, confirmed {len(rtt)}/{sent}, refused {bad}, lost {lost}, reply {mid}")
+
+
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["scan", "info", "draw-test", "clear", "light", "power", "gif", "query", "play", "get", "listen"])
+    ap.add_argument("cmd", choices=["scan", "info", "draw-test", "clear", "light", "power", "gif", "query", "play", "get", "listen", "live-test"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--addr", help="BLE address/UUID (default: first device named YS*/TL* or advertising FFF0)")
     ap.add_argument("--size", type=int, default=64, help="strip width/height used for clearing")
@@ -248,6 +298,15 @@ async def main():
                     await asyncio.wait_for(link.frames.get(), 1.0)
                 except asyncio.TimeoutError:
                     pass
+        elif a.cmd == "live-test":
+            # how fast live pictures can go: moving bars for 5 s with 1, 3 and 6 unconfirmed packets on the way
+            for window in (1, 3, 6):
+                await live_test(link, w, h, window)
+            # back to the strip's own program
+            r = await link.send(P.cmd_get_pgm_play(), P.TYPE_GET)
+            val = next((v for t, v in tlvs(r[10:-2]) if t == 0x36), None) if r else None
+            if val:
+                await link.send(P.cmd_pgm_play(val[0], [x + 1 for x in val[2:]], val[1]))
         elif a.cmd == "light":
             # "light 8" or a sequence "light 2,15,8" (3 s between values); range 1-15
             vals = [int(v) for v in a.arg.split(",")]
