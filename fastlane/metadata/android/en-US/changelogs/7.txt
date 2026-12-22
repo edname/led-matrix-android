@@ -1,0 +1,1 @@
+Clearer tab names: Movies is now GIFs and Strip is now Settings.

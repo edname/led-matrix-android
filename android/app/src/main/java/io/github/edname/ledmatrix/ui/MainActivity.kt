@@ -46,7 +46,7 @@ import io.github.edname.ledmatrix.ble.LedLink
 import io.github.edname.ledmatrix.proto.Loy
 
 /**
- * One screen: connection status on top, five tabs at the bottom – Draw, Movies, Text, Music, Strip. Views are built in code.
+ * One screen: connection status on top, five tabs at the bottom – Draw, GIFs, Text, Music, Settings. Views are built in code.
  * On the Draw tab the phone may be turned sideways: the canvas then fills the screen (big drawing mode).
  */
 class MainActivity : Activity(), LedLink.Listener {
@@ -118,7 +118,7 @@ class MainActivity : Activity(), LedLink.Listener {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        // Status only: a child cannot disconnect by accident. Tapping it reconnects; Connect/Disconnect is on the Strip tab.
+        // Status only: a child cannot disconnect by accident. Tapping it reconnects; Connect/Disconnect is on the Settings tab.
         status = text("", 15f).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setPadding(0, dp(6), 0, dp(6))
@@ -134,7 +134,7 @@ class MainActivity : Activity(), LedLink.Listener {
         pages.forEach { content.addView(it); it.visibility = View.GONE }
 
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        listOf("🖌\nDraw", "🎬\nMovies", "🔤\nText", "🎵\nMusic", "💡\nStrip").forEachIndexed { i, s ->
+        listOf("🖌\nDraw", "🎞️\nGIFs", "🔤\nText", "🎵\nMusic", "⚙️\nSettings").forEachIndexed { i, s ->
             val b = Button(this).apply {
                 text = s; isAllCaps = false; textSize = 13f; maxLines = 2; setTextColor(Color.WHITE); background = round(card)
                 setPadding(0, 0, 0, 0)
@@ -251,7 +251,7 @@ class MainActivity : Activity(), LedLink.Listener {
         book.addView(button("🐻 Picture", 0xFFCE93D8.toInt()) { nextOutline() }, weight(56, end = 6))
         book.addView(button("🎨 Fill", fillOff) { setFill(!draw.fillMode) }.also { fillButtons += it }, weight(56, start = 6))
         col.addView(book, lp(top = 12))
-        col.addView(button("▶ Back to the movie", 0xFFA5D6A7.toInt()) { link.play(1) }, lp(top = 12))
+        col.addView(button("▶ Back to the GIF", 0xFFA5D6A7.toInt()) { link.play(1) }, lp(top = 12))
         return ScrollView(this).apply { addView(col) }
     }
 
@@ -286,7 +286,7 @@ class MainActivity : Activity(), LedLink.Listener {
         tools.addView(brush, weight(56, 6, 6))
         tools.addView(button("🗑 Clear", 0xFFFF8A80.toInt()) { draw.clear(); link.clearScreen() },
             weight(56, start = 6, end = if (withMovie) 6 else 0))
-        if (withMovie) tools.addView(button("▶ Movie", 0xFFA5D6A7.toInt()) { link.play(1) }, weight(56, start = 6))
+        if (withMovie) tools.addView(button("▶ GIF", 0xFFA5D6A7.toInt()) { link.play(1) }, weight(56, start = 6))
         return tools
     }
 
@@ -541,7 +541,7 @@ class MainActivity : Activity(), LedLink.Listener {
         content.post(musicTick)
     }
 
-    /** @param resume bring back the strip's own program (movie or text) */
+    /** @param resume bring back the strip's own program (GIF or text) */
     private fun stopMusic(resume: Boolean = true) {
         if (!listening) return
         listening = false

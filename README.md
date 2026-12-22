@@ -4,9 +4,9 @@ An open-source Android app and Python tools for the cheap Bluetooth LED matrix p
 app (BLE name `YS…` / `TL…`, service `FFF0`). Draw live, upload your own animations, set brightness and power —
 without the vendor app, without an account and without internet.
 
-| Movies | Draw | Strip |
+| GIFs | Draw | Settings |
 |:---:|:---:|:---:|
-| <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="240" alt="Built-in movies with animated previews"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="240" alt="Live drawing canvas with colour palette"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="240" alt="Brightness and power controls"> |
+| <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="240" alt="Built-in GIFs with animated previews"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="240" alt="Live drawing canvas with colour palette"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="240" alt="Brightness and power controls"> |
 
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="720" alt="Big drawing mode with the phone turned sideways">
 
@@ -30,7 +30,7 @@ over Bluetooth Low Energy.
   sparkle, scroll, blink); the strip keeps looping it without the phone.
 - **Colouring book**: white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star)
   to colour in; the outlines cannot be painted over, and a fill tool colours a whole area with one tap.
-- **Movies**: upload an animated GIF to the panel with one tap; it keeps looping after the phone disconnects.
+- **GIFs**: upload a built-in animation to the panel with one tap; it keeps looping after the phone disconnects.
   Built in: a Christmas bedtime story, a snowman's Christmas and a rainbow test.
 - **Brightness** (1–15) and **power** on/off.
 - Reads the panel's size, model and firmware.
@@ -45,7 +45,7 @@ Android 10 or newer with Bluetooth LE. Close the vendor app first: the panel acc
 ## Tested hardware
 
 A 96×20 RGB panel, model `EXYS-AS#CXB7VOICE4`, firmware `V2.9.1#V15`. Other sizes should work for drawing (the app
-reads the size from the panel); the built-in movies are 96×20. Reports about other models are welcome.
+reads the size from the panel); the built-in GIFs are 96×20. Reports about other models are welcome.
 
 ## Protocol and tools
 

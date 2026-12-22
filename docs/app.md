@@ -19,15 +19,15 @@ Controls the matrix without the vendor app and without any connection to the ven
 | `anim/Spectrum.kt` | FFT → 32 bands, loudness, bass, beat, waveform; automatic volume. Plain Kotlin, unit-tested |
 | `anim/Visual.kt` | Music visuals, at most four colours each. Plain Kotlin, unit-tested |
 | `proto/LiveDiff.kt` | What the strip shows vs. the wanted picture → the next packet (changed cells of one colour) |
-| `ui/MainActivity.kt` | One screen with five tabs: Draw, Movies, Text, Music, Strip. Views are built in code |
-| `assets/gifs/` | Built-in movies (copies of `gifs/*.gif`) |
+| `ui/MainActivity.kt` | One screen with five tabs: Draw, GIFs, Text, Music, Settings. Views are built in code |
+| `assets/gifs/` | Built-in GIFs (copies of `gifs/*.gif`) |
 | `test/.../LoyTest.kt` | Golden frames: the exact bytes the real strip acknowledged |
 
 Behaviour:
 
 - **Draw:** opening the tab sends `game 16` (free-draw mode) and clears the screen (`rt_draw type 1`, black). Points are
   grouped by colour and sent in batches of ≤ 128 (`rt_draw` bitmap), so the finger never waits for BLE.
-  "Back to the movie" re-sends `pgm_play` for slot 1.
+  "Back to the GIF" re-sends `pgm_play` for slot 1.
 - **Big drawing mode:** only the Draw tab follows the phone's rotation (`SCREEN_ORIENTATION_SENSOR`, works even with
   auto-rotate off); the other tabs stay portrait so a movie is never interrupted by accident. Turned sideways, the same
   `DrawView` (with its pixels) moves into a full-screen layout: the canvas fills all the space (cells stretched, not
@@ -45,9 +45,9 @@ Behaviour:
   only Clear. Loading a page switches on **fill mode** ("🎨 Fill"): a tap colours the 4-connected area of the same
   colour, so a child colours a figure part by part with single taps.
 - **Connection:** the top bar only shows the status (tap it to reconnect when disconnected); Connect/Disconnect is on
-  the Strip tab, so a child cannot disconnect by accident.
+  the Settings tab, so a child cannot disconnect by accident.
 - Strokes are interpolated cell by cell between touch events, so fast finger movements leave no gaps.
-- **Movies:** the GIF size must match the strip (96×20 for the built-in ones). Uploaded to program slot 1
+- **GIFs:** the GIF size must match the strip (96×20 for the built-in ones). Uploaded to program slot 1
   (`programFrames`, one ACK per frame, one retry), duration (`time_sync`) taken from the GIF frame delays, then
   `pgm_play model 1` with the strip's current program list (like the vendor app's "play one"), so the strip keeps
   looping it.
@@ -61,7 +61,7 @@ Behaviour:
   unconfirmed packets are on their way at once (`LedLink.startLive`); every packet is made from the newest picture, so a
   slow connection lowers the update rate but adds no delay. Unconfirmed cells are sent again. Leaving the tab or the app
   stops the microphone and brings back the program in slot 1. `RECORD_AUDIO` is asked for only on "Start listening".
-- **Strip:** brightness 1–15 (`06`), power on/off (`04`), model and firmware from `dev_info`.
+- **Settings:** brightness 1–15 (`06`), power on/off (`04`), model and firmware from `dev_info`.
 - Permissions: Android 12+ `BLUETOOTH_SCAN` (`neverForLocation`) and `BLUETOOTH_CONNECT`; Android 10–11 location
   (the system requires it for BLE scans).
 
@@ -78,6 +78,8 @@ cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug
   app, wait for "🟢 YS… · 96×20", then try each tab.
 
 ## Versions
+
+**0.6.1** – clearer tab names: Movies → GIFs, Strip → Settings.
 
 **0.6.0** – Music tab: live visuals from the microphone.
 - Verified: 28 unit tests (new: silence stays dark, tones light their own band, 120 bpm beat found, every visual moves

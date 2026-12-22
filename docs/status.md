@@ -99,6 +99,8 @@ Legend: **verified** = tested on the real device; *static* = derived from the ve
   [protocol.md](protocol.md). App: 28 unit tests, lint 0 errors, emulator — [app.md](app.md).
 - Not yet: the app with real music on the strip.
 
+- 0.6.1: tabs renamed at the owner's request, Movies → GIFs and Strip → Settings.
+
 ## Open questions
 
 - What is the largest GIF the strip accepts? 54 KB works; long scrolling texts can reach about 150 KB.

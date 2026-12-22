@@ -6,7 +6,7 @@ LED Matrix controls the cheap Bluetooth LED matrix panels and strips sold with t
 <li><b>Colouring book</b>: white outlines of animals and things to colour in, with a one-tap fill tool.</li>
 <li><b>Live music</b>: the phone listens and the strip dances to it. Sound never leaves the phone.</li>
 <li><b>Animated text</b>: your own sign with six animations, looped by the strip.</li>
-<li><b>Movies</b>: upload a built-in animation (a Christmas bedtime story, a snowman's Christmas, a rainbow) with one tap; the panel keeps looping it after the phone disconnects.</li>
+<li><b>GIFs</b>: upload a built-in animation (a Christmas bedtime story, a snowman's Christmas, a rainbow) with one tap; the panel keeps looping it after the phone disconnects.</li>
 <li><b>Brightness</b> (1–15) and power on/off.</li>
 <li>Reads the panel size, model and firmware.</li>
 </ul>
@@ -15,6 +15,6 @@ LED Matrix controls the cheap Bluetooth LED matrix panels and strips sold with t
 The app has no internet permission. It talks only to the LED panel over Bluetooth Low Energy. The vendor app contacts servers in China, uploads your pictures and asks for many permissions; this app needs only the Bluetooth permission (on Android 10–11 the system calls it "location" because BLE scans require it).
 
 <b>Tested hardware</b>
-A 96×20 RGB panel, model EXYS-AS#CXB7VOICE4, firmware V2.9.1#V15. Other sizes should work for drawing; the built-in movies are 96×20.
+A 96×20 RGB panel, model EXYS-AS#CXB7VOICE4, firmware V2.9.1#V15. Other sizes should work for drawing; the built-in GIFs are 96×20.
 
 The protocol was reverse-engineered for interoperability and is documented in the source repository. This project is not affiliated with the panel's manufacturer or the LOY SPACE app.
