@@ -9,6 +9,7 @@ Controls the matrix without the vendor app and without any connection to the ven
 | --- | --- |
 | `proto/Loy.kt` | Protocol, a faithful port of `tools/loy_proto.py`: frame, commands, drawing, GIF program, response reassembly (`Assembler`), `dev_info` and `pgm_play` parsing |
 | `proto/Strip.kt` | Recognises a strip from its name and advertisement: model, size, colours, version. Plain Kotlin, unit-tested |
+| `anim/Border.kt` | Frames around the text: steady, running lights, stripes. Plain Kotlin, unit-tested |
 | `proto/CoolLed.kt` | CoolLEDU protocol: frames, compression, pictures and animations as programs. Plain Kotlin, unit-tested |
 | `anim/GifReader.kt` | GIF → full frames, for strips that cannot decode GIFs. Checked against ffmpeg |
 | `ble/LedLink.kt` | BLE: scan (name prefix `YS`/`TL` or service `FFF0`), MTU 512, notifications on `FFF1`, write-without-response on `FFF2` in ≤ 180-byte pieces. One worker thread: send a frame, wait for the response with the same SNO (unsolicited TYPE 6 messages are only logged). After connecting: `dev_info_all` (size, brightness, power) and time sync. The last strip's address is remembered and preferred |
@@ -90,11 +91,21 @@ cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug
 
 ## Versions
 
+**0.8.0** – two kinds of strips in one app (see 0.8.0-beta2) and better signs:
+- Text: "Always on", "Blink" without a pause (once a second, 1.5 times at the fast speed), frames around any text (steady, running
+  lights, stripes, blinking with the text or in turn with it) in five colours or rainbow. Frames are one cell thick; a word
+  that is too wide is made up to 25 % narrower so that it can use the whole height.
+- Store: every built-in animation and three ready-made signs (blinking, sale, rainbow) can be added to or removed from the
+  GIFs tab; the word on a sign is changed right on its card.
+- Settings: switches that hide the Draw, GIFs, Text and Music tabs, and the app version. Upload progress above all pages.
+- Verified: 71 unit tests, lint 0 errors, screens on the emulator at 96×24. Not yet on a strip: frames and blinking, and whether
+  a strip starts the last upload by itself after a power cut. LOY strips were not tried again since 0.7.0.
+
 **0.8.0-beta2** (test build, GitHub pre-release) – controls CoolLEDU strips: GIFs, photos, videos, text, brightness, power, drawing
 (the picture is sent when the finger rests) and music (the strip's own five styles). Long animations lose some frames to
 stay under 150 KB (about half a minute of sending).
 - Verified: 57 unit tests (output identical to the tool tried on the strip; GIF reader identical to ffmpeg), lint 0 errors,
-  screens of both strip kinds on the emulator. From a phone to the strip: not yet.
+  screens of both strip kinds on the emulator. From a phone to the strip: the rainbow GIF works (2026-12-30); music, drawing and the rest not yet.
 
 **0.8.0-beta1** (test build, not released) – "Find strips" on the Settings tab: strips nearby with model, size, colours,
 version and signal before connecting. CoolLED strips are recognised but not controlled yet

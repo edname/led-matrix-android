@@ -1,7 +1,7 @@
 # LED Matrix
 
 An open-source Android app and Python tools for the cheap Bluetooth LED matrix panels sold with the **LOY SPACE**
-app (BLE name `YS…` / `TL…`, service `FFF0`). Draw live, upload your own animations, set brightness and power —
+app (BLE name `YS…` / `TL…`) or the **CoolLED1248** app (BLE name `CoolLEDU`). Draw live, upload your own animations, set brightness and power —
 without the vendor app, without an account and without internet.
 
 | GIFs | Draw | Settings |
@@ -27,10 +27,13 @@ over Bluetooth Low Energy.
 - **Live music**: the phone listens and the strip dances — bars, mirror, wave, hearts, dancing people, sparks and more.
   Sound is only analysed on the phone, never recorded or sent.
 - **Animated text**: type your own sign, pick a colour or rainbow and one of six animations (fly in, one by one, drop,
-  sparkle, scroll, blink); the strip keeps looping it without the phone.
+  sparkle, scroll, blink), or keep it always on, with a frame or running lights around it if you like; the strip keeps
+  looping it without the phone.
+- **Store**: choose which built-in animations and ready-made signs are on the GIFs tab; everything is inside the app.
+  Tabs you do not use can be switched off in Settings.
 - **Colouring book**: white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star)
   to colour in; the outlines cannot be painted over, and a fill tool colours a whole area with one tap.
-- **Two kinds of strips** (new, being tested in 0.8.0-beta): LOY SPACE and CoolLEDU (sold with the CoolLED1248 app, tried on
+- **Two kinds of strips** (new in 0.8.0): LOY SPACE and CoolLEDU (sold with the CoolLED1248 app, tried on
   96×24). "Find strips" shows the model and size before connecting. A CoolLEDU shows drawings when you pause and has its
   own five music styles. See [docs/protocol-coolled.md](docs/protocol-coolled.md).
 - **Your photo, GIF or video** (up to 10 s): drag a frame over the part you want, see the preview, send it to the strip.
@@ -49,7 +52,10 @@ Android 10 or newer with Bluetooth LE. Close the vendor app first: the panel acc
 
 ## Tested hardware
 
-A 96×20 RGB panel, model `EXYS-AS#CXB7VOICE4`, firmware `V2.9.1#V15`. Other sizes should work for drawing (the app
+- LOY SPACE: a 96×20 RGB panel, model `EXYS-AS#CXB7VOICE4`, firmware `V2.9.1#V15`.
+- CoolLEDU: a 96×24 RGB panel, version 4.
+
+Other sizes should work for drawing (the app
 reads the size from the panel); the built-in GIFs are 96×20. Reports about other models are welcome.
 
 ## Protocol and tools

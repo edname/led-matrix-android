@@ -36,6 +36,36 @@ class TextAnimTest {
         }
     }
 
+    /** Blinks without a pause, also over the loop, and never faster than 1.5 times a second. */
+    @Test fun blinkingNeverStops() {
+        for ((speed, rounds) in mapOf(0.6f to 1, 1f to 2, 1.7f to 3)) {
+            val on = make(TextAnim.Effect.BLINK, speed).map { visible(it) == 5 }
+            assertEquals(25, on.size)
+            assertEquals(rounds, on.indices.count { on[it] && !on[(it + on.size - 1) % on.size] })
+            assertTrue(on.count { it } in 14..17)
+        }
+        val two = make(TextAnim.Effect.BLINK, pages = listOf(word.take(2), word.drop(2))).map { visible(it) }
+        assertEquals(setOf(0, 2, 3), two.toSet())
+    }
+
+    /** For a sign in the street: the word never disappears. */
+    @Test fun steadyTextIsAlwaysVisible() {
+        val fr = make(TextAnim.Effect.STEADY)
+        assertTrue(fr.all { visible(it) == 5 })
+        val two = make(TextAnim.Effect.STEADY, pages = listOf(word.take(2), word.drop(2)))
+        assertTrue(two.all { visible(it) in 2..3 })
+    }
+
+    @Test fun framedTextStaysSmall() {
+        for (e in TextAnim.Effect.entries) for (b in Border.entries) {
+            val iw = b.innerWidth(w); val ih = b.innerHeight(h)
+            val fr = b.around(TextAnim.frames(listOf(word.map { Glyph(it.x, 0, it.w, 14, it.bits) }), e, iw, ih, 1f) { it % 8 + 1 }, w, h, IntArray(8) { it + 1 }, 1f)
+            val size = Gif.encode(fr, palette, w, h, TextAnim.DELAY_CS).size
+            println("framed $e $b: ${fr.size} frames, $size bytes")
+            assertTrue("$e $b: $size bytes", size < 54_000)
+        }
+    }
+
     @Test fun pagesFollowEachOther() {
         val fr = make(TextAnim.Effect.FLY, pages = listOf(word.take(2), word.drop(2)))
         val sets = fr.map { f -> f.map { it.toInt() }.filter { it != 0 }.toSet() }

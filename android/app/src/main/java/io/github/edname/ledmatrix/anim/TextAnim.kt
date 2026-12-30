@@ -10,7 +10,7 @@ class Glyph(val x: Int, val y: Int, val w: Int, val h: Int, val bits: BooleanArr
 /** Turns letters into the frames of a looping animation. Plain Kotlin, no Android classes. */
 object TextAnim {
     enum class Effect(val label: String) {
-        FLY("Fly in"), TYPE("One by one"), DROP("Drop"), DISSOLVE("Sparkle"), SCROLL("Scroll"), BLINK("Blink")
+        STEADY("Always on"), FLY("Fly in"), TYPE("One by one"), DROP("Drop"), DISSOLVE("Sparkle"), SCROLL("Scroll"), BLINK("Blink")
     }
 
     const val DELAY_CS = 8
@@ -18,7 +18,13 @@ object TextAnim {
     const val FRAME_STEP = 25
     private const val HOLD = 18f
     private const val GAP = 4f
-    private const val BLINK_HALF = 7          // 0.56 s on, 0.56 s off: slow enough not to be a strobe
+    private const val BLINK_ON = 0.6f         // lit a little longer than dark, so it is easy to read
+
+    /** On/off rounds in 2 s: 1 slow, 2 normal, 3 fast (1.5 a second, far from a strobe). */
+    private fun blinks(speed: Float) = (2 * speed).roundToInt().coerceIn(1, 3)
+
+    /** Is blinking text lit in frame [k]? The frame around it uses the same rhythm. */
+    fun lit(k: Int, speed: Float): Boolean = (k % FRAME_STEP).toFloat() / FRAME_STEP * blinks(speed) % 1f < BLINK_ON
 
     /** Letters start one after another ([stagger] frames apart), each moving for [dur] frames. */
     private class Timing(n: Int, val dur: Float, stagger: Float) {
@@ -48,8 +54,14 @@ object TextAnim {
         if (shown.isEmpty()) return listOf(ByteArray(w * h))
         if (effect == Effect.SCROLL) return scroll(shown.flatten(), w, h, speed, color)
 
+        if (effect == Effect.BLINK) return List(shown.size * FRAME_STEP) { k ->
+            val p = k / FRAME_STEP
+            val first = shown.take(p).sumOf { it.size }
+            ByteArray(w * h).also { f -> if (lit(k, speed)) shown[p].forEachIndexed { i, g -> blit(f, w, h, g, g.x, g.y, color(first + i).toByte()) } }
+        }
+
         val times = shown.map { timing(effect, it.size) }
-        val lengths = times.map { if (effect == Effect.BLINK) 6f * BLINK_HALF + HOLD else 2 * it.length + HOLD + GAP }
+        val lengths = times.map { 2 * it.length + HOLD + GAP }
         val total = lengths.sum()
         val count = roundUp(total / speed)
         val spare = count * speed - total         // the last page simply stays a little longer
@@ -63,10 +75,7 @@ object TextAnim {
             val f = ByteArray(w * h)
             shown[p].forEachIndexed { i, g ->
                 val c = color(firstLetter[p] + i).toByte()
-                if (effect == Effect.BLINK) {
-                    if (t >= 6 * BLINK_HALF || (t / BLINK_HALF).toInt() % 2 == 0) blit(f, w, h, g, g.x, g.y, c)
-                    return@forEachIndexed
-                }
+                if (effect == Effect.STEADY) return@forEachIndexed blit(f, w, h, g, g.x, g.y, c)
                 val a = times[p].progress(t, i)
                 val b = times[p].progress(t - times[p].length - hold, i)
                 if (a <= 0f || b >= 1f) return@forEachIndexed

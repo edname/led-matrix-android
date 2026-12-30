@@ -1,0 +1,6 @@
+CoolLEDU strips (sold with the CoolLED1248 app) work too: GIFs, photos, videos, text, drawing, music, brightness.
+"Find strips" shows the strips nearby before connecting.
+Text: always on or blinking without a pause, with a steady, running or blinking frame.
+Store: choose which animations and ready-made signs are on the GIFs tab.
+Settings: hide tabs you do not need, see the app version.
+Upload progress is visible on every tab.

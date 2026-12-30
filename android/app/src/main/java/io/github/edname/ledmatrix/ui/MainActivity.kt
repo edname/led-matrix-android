@@ -37,8 +37,10 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import io.github.edname.ledmatrix.anim.Border
 import io.github.edname.ledmatrix.anim.Gif
 import io.github.edname.ledmatrix.anim.PhotoGif
 import io.github.edname.ledmatrix.anim.Picture
@@ -63,7 +65,7 @@ class MainActivity : Activity(), LedLink.Listener {
     private lateinit var content: FrameLayout
     private lateinit var draw: DrawView
     private lateinit var drawHint: TextView
-    /** The upload progress of the page that started the current upload. */
+    /** Upload progress, above the pages: visible on every tab and however far a page is scrolled. */
     private lateinit var progress: ProgressBar
     private lateinit var progressText: TextView
     private lateinit var textField: EditText
@@ -71,6 +73,8 @@ class MainActivity : Activity(), LedLink.Listener {
     private var textFrames: List<ByteArray> = emptyList()
     private var effect = TextAnim.Effect.FLY
     private var textColor = RAINBOW
+    private var border = Border.NONE
+    private var borderColor = 0
     private var speed = 1
     private lateinit var lightBar: SeekBar
     private lateinit var lightText: TextView
@@ -92,12 +96,21 @@ class MainActivity : Activity(), LedLink.Listener {
     private val card = 0xFF1A1D33.toInt()
     private val accent = 0xFF4FC3F7.toInt()
 
-    private data class Movie(val file: String, val title: String)
-    private val movies = listOf(
-        Movie("bedtime-96x20.gif", "Christmas bedtime story"),
-        Movie("snowman-christmas-96x20.gif", "Snowman's Christmas"),
-        Movie("test-96x20.gif", "Rainbow"),
+    /** Something in the Store: a GIF file, or a sign made from a word the user can change. */
+    private sealed class Item(val id: String, val title: String)
+    private class Movie(id: String, title: String, val file: String) : Item(id, title)
+    private class Sign(id: String, title: String, val word: String, val effect: TextAnim.Effect, val color: Int,
+                       val border: Border, val borderColor: Int) : Item(id, title)
+
+    private val store = listOf(
+        Sign("open", "🟢  Blinking sign", "OPEN", TextAnim.Effect.BLINK, 4, Border.SWAP, 0),
+        Sign("sale", "🏷️  Sale sign", "SALE", TextAnim.Effect.STEADY, 3, Border.STRIPES, 2),
+        Sign("welcome", "🌈  Rainbow sign", "WELCOME", TextAnim.Effect.SCROLL, RAINBOW, Border.STRIPES, 5),
+        Movie("bedtime", "Christmas bedtime story", "bedtime-96x20.gif"),
+        Movie("snowman", "Snowman's Christmas", "snowman-christmas-96x20.gif"),
+        Movie("rainbow", "Rainbow", "test-96x20.gif"),
     )
+    private val firstItems = listOf("bedtime", "snowman", "rainbow")
     private val palette = intArrayOf(
         0xFF0000, 0xFF7A00, 0xFFD800, 0x00D040, 0x00B0FF, 0x2040FF, 0xA040FF, 0xFF40B0, 0xFFFFFF, 0x8B4A1C,
     )
@@ -120,7 +133,7 @@ class MainActivity : Activity(), LedLink.Listener {
         super.onCreate(savedInstanceState)
         link = LedLink(this, this)
 
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); fitsSystemWindows = true }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); fitsSystemWindows = true; isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false }
 
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -133,6 +146,11 @@ class MainActivity : Activity(), LedLink.Listener {
         }
         top.addView(status)
         root.addView(top)
+        progressText = text("", 15f).apply { setPadding(dp(16), 0, dp(16), dp(4)); visibility = View.GONE }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; visibility = View.GONE; setPadding(dp(16), 0, dp(16), dp(8))
+        }
+        root.addView(progressText); root.addView(progress, lp())
 
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -141,9 +159,9 @@ class MainActivity : Activity(), LedLink.Listener {
         pages.forEach { content.addView(it); it.visibility = View.GONE }
 
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        listOf("🖌\nDraw", "🎞️\nGIFs", "🔤\nText", "🎵\nMusic", "⚙️\nSettings").forEachIndexed { i, s ->
+        TABS.forEachIndexed { i, (icon, name) ->
             val b = Button(this).apply {
-                text = s; isAllCaps = false; textSize = 13f; maxLines = 2; setTextColor(Color.WHITE); background = round(card)
+                text = "$icon\n$name"; isAllCaps = false; textSize = 13f; maxLines = 2; setTextColor(Color.WHITE); background = round(card)
                 setPadding(0, 0, 0, 0)
                 setOnClickListener { showTab(i) }
             }
@@ -152,13 +170,40 @@ class MainActivity : Activity(), LedLink.Listener {
         }
         root.addView(bar)
         setContentView(root)
-        showTab(1)
+        applyTabs()
+        showTab(firstTab())
         onState(LedLink.State.IDLE, null, null)
         onConnectClick()
     }
 
     override fun onStop() { stopMusic(); super.onStop() }     // the microphone only works while the app is on screen
     override fun onDestroy() { photoRun++; media.shutdownNow(); link.stop(); super.onDestroy() }
+
+    // ---- tabs the user has switched off are only hidden, nothing in them is lost ----
+
+    private fun shownTabs() = Shelf.parse(getPreferences(MODE_PRIVATE).getString("tabs", null), HIDEABLE, HIDEABLE)
+    private fun isShown(tab: Int) = tab == SETTINGS_TAB || TABS[tab].second in shownTabs()
+    /** GIFs if it is there, otherwise the first one left; Settings is always there. */
+    private fun firstTab() = if (isShown(1)) 1 else TABS.indices.first { isShown(it) }
+    private fun applyTabs() = tabs.forEachIndexed { i, b -> b.visibility = if (isShown(i)) View.VISIBLE else View.GONE }
+
+    private fun tabSwitches(): View {
+        val box = cardBox()
+        box.addView(text("Tabs", 17f))
+        box.addView(text("Switch off what you do not need. Nothing is deleted.", 13f, 0xFFB0B8E0.toInt()))
+        TABS.dropLast(1).forEach { (icon, name) ->
+            box.addView(Switch(this).apply {
+                text = "$icon  $name"; textSize = 16f; setTextColor(Color.WHITE); minHeight = dp(48)
+                isChecked = name in shownTabs()
+                setOnCheckedChangeListener { _, on ->
+                    val now = if (on) shownTabs() + name else shownTabs() - name
+                    getPreferences(MODE_PRIVATE).edit().putString("tabs", Shelf.save(now)).apply()
+                    applyTabs()
+                }
+            }, lp())
+        }
+        return box
+    }
 
     private fun showTab(i: Int) {
         currentTab = i
@@ -335,33 +380,140 @@ class MainActivity : Activity(), LedLink.Listener {
         }
     }
 
-    @SuppressLint("ThreadConstraint") // three small GIFs (≤ 54 KB) decode quickly on the UI thread
     private fun moviePage(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
-        val (label, bar) = progressRow(col)
-        progress = bar; progressText = label
-        col.addView(photoCard(label, bar), lp(top = 12))
-        for (m in movies) {
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; background = round(card); setPadding(dp(12), dp(12), dp(12), dp(12))
-            }
-            box.addView(text(m.title, 17f))
-            val img = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; adjustViewBounds = true }
-            runCatching {
-                val d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets, "gifs/${m.file}")) { dec, _, _ ->
-                    dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }
-                d.isFilterBitmap = false
-                img.setImageDrawable(d)
-                (d as? AnimatedImageDrawable)?.start()
-            }
-            box.addView(img, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0).apply {
-                topMargin = dp(8); height = (resources.displayMetrics.widthPixels - dp(48)) * 20 / 96
-            })
-            box.addView(button("▶ Show on the strip") { upload(m, label, bar) }, lp(top = 10))
-            col.addView(box, lp(top = 12))
-        }
+        col.addView(button("🛍️ Store – add or remove", 0xFFFFD54F.toInt()) { openStore() })
+        shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(shelf)
+        col.addView(photoCard(), lp(top = 12))
+        fillShelf()
         return ScrollView(this).apply { addView(col) }
+    }
+
+    // ---- Store: everything built in; the user decides what is on the GIFs tab ----
+
+    private lateinit var shelf: LinearLayout
+    /** Rebuild the signs on the GIFs tab for another strip size. */
+    private val signUpdates = mutableListOf<() -> Unit>()
+
+    private fun shown() = Shelf.parse(getPreferences(MODE_PRIVATE).getString("shelf", null), store.map { it.id }, firstItems)
+
+    private fun show(ids: List<String>) {
+        getPreferences(MODE_PRIVATE).edit().putString("shelf", Shelf.save(ids)).apply()
+        fillShelf()
+    }
+
+    private fun fillShelf() {
+        shelf.removeAllViews(); signUpdates.clear()
+        for (id in shown()) {
+            val item = store.first { it.id == id }
+            val box = cardBox()
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(text(item.title, 17f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val remove = text("✕", 18f, 0xFFB0B8E0.toInt()).apply {
+                gravity = Gravity.CENTER; contentDescription = "Remove ${item.title}"
+                setOnClickListener { show(shown() - item.id); toast("Removed. You can add it again in the Store.") }
+            }
+            when (item) {
+                is Sign -> fillSign(box, head, item)
+                is Movie -> {
+                    box.addView(head)
+                    box.addView(moviePreview(item), moviePreviewSize(48))
+                    box.addView(button("▶ Show on the strip") { upload(item) }, lp(top = 10))
+                }
+            }
+            head.addView(remove, LinearLayout.LayoutParams(dp(48), dp(44)))
+            shelf.addView(box, lp(top = 12))
+        }
+    }
+
+    private fun cardBox() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = round(card); setPadding(dp(12), dp(8), dp(12), dp(12))
+    }
+
+    private fun moviePreviewSize(margins: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+        (resources.displayMetrics.widthPixels - dp(margins)) * 20 / 96).apply { topMargin = dp(8) }
+
+    @SuppressLint("ThreadConstraint") // small GIFs (≤ 54 KB) decode quickly on the UI thread
+    private fun moviePreview(m: Movie): View = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER            // FIT_XY leaves an animated GIF at its own tiny size
+        runCatching {
+            val d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets, "gifs/${m.file}")) { dec, _, _ ->
+                dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+            d.isFilterBitmap = false
+            setImageDrawable(d)
+            (d as? AnimatedImageDrawable)?.start()
+        }
+    }
+
+    private fun openStore() {
+        hideKeyboard()
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(4), dp(12), dp(12)); setBackgroundColor(bg) }
+        for (item in store) {
+            val box = cardBox()
+            box.addView(text(item.title, 17f))
+            when (item) {
+                is Movie -> box.addView(moviePreview(item), moviePreviewSize(96))
+                is Sign -> box.addView(FramesView(this).apply {
+                    val (w, h) = stripSize()
+                    play(signFrames(item, word(item)), textPalette, w, h, TextAnim.DELAY_CS * 10L)
+                }, lp(top = 8))
+            }
+            val b = button("") {}
+            fun mark() {
+                val on = item.id in shown()
+                b.text = if (on) "✓ On the GIFs tab · remove" else "＋ Add to the GIFs tab"
+                b.background = round(if (on) 0xFFB0BEC5.toInt() else 0xFFA5D6A7.toInt())
+            }
+            b.setOnClickListener { show(if (item.id in shown()) shown() - item.id else Shelf.add(shown(), item.id)); mark() }
+            mark()
+            box.addView(b, lp(top = 10))
+            list.addView(box, lp(top = 8))
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("🛍️ Store")
+            .setView(ScrollView(this).apply { addView(list) }).setPositiveButton("Done", null).show()
+    }
+
+    // ---- ready-made signs: one tap, only the word can be changed ----
+
+    private fun word(s: Sign) = getPreferences(MODE_PRIVATE).getString("word-${s.id}", null) ?: s.word
+
+    private fun signFrames(s: Sign, word: String) = textFrames(word, s.effect, s.color, s.border, s.borderColor, 1f)
+
+    private fun fillSign(box: LinearLayout, head: LinearLayout, s: Sign) {
+        var frames: List<ByteArray> = emptyList()
+        val preview = FramesView(this)
+        val field = EditText(this).apply {
+            setText(word(s)); hint = "Your word"; contentDescription = "Word on the sign: ${s.title}"; textSize = 17f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); setHintTextColor(0xFF8890B0.toInt()); background = round(0xFF2E3A6B.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8)); isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            filters = arrayOf(InputFilter.LengthFilter(MAX_TEXT))
+            setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
+        }
+        fun update() {
+            val (w, h) = stripSize()
+            frames = signFrames(s, field.text.toString())
+            preview.play(frames, textPalette, w, h, TextAnim.DELAY_CS * 10L)
+        }
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: Editable?) {
+                getPreferences(MODE_PRIVATE).edit().putString("word-${s.id}", e.toString()).apply(); update()
+            }
+        })
+        head.addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f))
+        box.addView(head)
+        box.addView(preview, lp(top = 8))
+        box.addView(button("▶ Show on the strip") {
+            hideKeyboard()
+            if (frames.isEmpty()) toast("Type a word first") else sendText(frames, field.text.toString())
+        }, lp(top = 10))
+        signUpdates += ::update
+        update()
     }
 
     // ---- photo, GIF or video from the phone ----
@@ -379,7 +531,7 @@ class MainActivity : Activity(), LedLink.Listener {
     @Volatile private var photoRun = 0
     private val makePhoto = Runnable { makePhoto() }
 
-    private fun photoCard(label: TextView, bar: ProgressBar): View {
+    private fun photoCard(): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = round(card); setPadding(dp(12), dp(12), dp(12), dp(12))
         }
@@ -413,7 +565,7 @@ class MainActivity : Activity(), LedLink.Listener {
         photoPreview = FramesView(this)
         photoEditor.addView(photoPreview, lp(top = 8))
         photoEditor.addView(button("▶ Show on the strip") {
-            photoGif?.let { send(it.gif, it.seconds, "your picture", label, bar) } ?: toast("Still preparing the picture…")
+            photoGif?.let { send(it.gif, it.seconds, "your picture") } ?: toast("Still preparing the picture…")
         }, lp(top = 10))
         box.addView(photoEditor)
         return box
@@ -475,19 +627,14 @@ class MainActivity : Activity(), LedLink.Listener {
         }
     }
 
-    private fun progressRow(col: LinearLayout): Pair<TextView, ProgressBar> {
-        val label = text("", 14f, 0xFFB0B8E0.toInt()).apply { visibility = View.GONE }
-        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
-        col.addView(label); col.addView(bar, lp())
-        return label to bar
-    }
-
     /** A sign from the user's own text: colour, animation and speed with a live preview. */
     private fun textPage(): View {
         val prefs = getPreferences(MODE_PRIVATE)
         effect = TextAnim.Effect.entries.firstOrNull { it.name == prefs.getString("effect", null) } ?: effect
         textColor = prefs.getInt("color", RAINBOW).coerceIn(RAINBOW, TEXT_COLORS)
         speed = prefs.getInt("speed", 1).coerceIn(0, SPEEDS.size - 1)
+        border = Border.entries.firstOrNull { it.name == prefs.getString("border", null) } ?: border
+        borderColor = prefs.getInt("borderColor", 0).coerceIn(0, BORDER_COLORS.size - 1)
 
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
         textField = EditText(this).apply {
@@ -535,52 +682,79 @@ class MainActivity : Activity(), LedLink.Listener {
         fun markEffect() = effectButtons.forEachIndexed { i, b ->
             b.background = round(if (i == effect.ordinal) accent else 0xFFB0BEC5.toInt())
         }
-        TextAnim.Effect.entries.chunked(3).forEach { part ->
+        TextAnim.Effect.entries.chunked(4).forEach { part ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             part.forEachIndexed { k, e ->
                 val b = button(e.label) { effect = e; markEffect(); updateText() }.apply { textSize = 15f; setPadding(0, 0, 0, 0) }
                 effectButtons += b
-                r.addView(b, weight(50, if (k == 0) 0 else 4, if (k == 2) 0 else 4))
+                r.addView(b, weight(50, if (k == 0) 0 else 4, if (k == part.size - 1) 0 else 4))
             }
             col.addView(r, lp(top = 8))
         }
         markEffect()
+        val borderButtons = mutableListOf<Button>()
+        val frameColorBtn = button("", 0xFFFFD54F.toInt()) {}
+        fun markBorder() {
+            borderButtons.forEachIndexed { i, b -> b.background = round(if (i == border.ordinal) accent else 0xFFB0BEC5.toInt()) }
+            frameColorBtn.text = "Frame colour: ${BORDER_COLORS[borderColor].first}"
+            frameColorBtn.visibility = if (border == Border.NONE) View.GONE else View.VISIBLE
+        }
+        Border.entries.chunked(3).forEachIndexed { n, part ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            part.forEachIndexed { k, e ->
+                val b = button(e.label) { border = e; markBorder(); updateText() }.apply { textSize = 15f; setPadding(0, 0, 0, 0) }
+                borderButtons += b
+                r.addView(b, weight(50, if (k == 0) 0 else 4, if (k == part.size - 1) 0 else 4))
+            }
+            col.addView(r, lp(top = if (n == 0) 16 else 8))
+        }
+        frameColorBtn.setOnClickListener { borderColor = (borderColor + 1) % BORDER_COLORS.size; markBorder(); updateText() }
+        col.addView(frameColorBtn, lp(top = 8))
+        markBorder()
         val speedBtn = button("Speed: ${SPEEDS[speed].first}", 0xFFFFD54F.toInt()) {}
         speedBtn.setOnClickListener { speed = (speed + 1) % SPEEDS.size; speedBtn.text = "Speed: ${SPEEDS[speed].first}"; updateText() }
         col.addView(speedBtn, lp(top = 8))
-        val send = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val (label, bar) = progressRow(send)
-        send.addView(button("▶ Show on the strip", 0xFFA5D6A7.toInt()) { uploadText(label, bar) }, lp(top = 4))
-        col.addView(send, lp(top = 12))
+        col.addView(button("▶ Show on the strip", 0xFFA5D6A7.toInt()) { uploadText() }, lp(top = 16))
         updateText()
         return ScrollView(this).apply { addView(col) }
     }
 
     private fun stripSize() = (link.info?.width ?: 96) to (link.info?.height ?: 20)
 
+    /** Frames for the connected strip, empty if there is nothing to show. */
+    private fun textFrames(s: String, effect: TextAnim.Effect, color: Int, border: Border, borderColor: Int, speed: Float): List<ByteArray> {
+        val (w, h) = stripSize()
+        val iw = border.innerWidth(w); val ih = border.innerHeight(h)
+        val pages = if (effect == TextAnim.Effect.SCROLL) listOf(TextRaster.line(s.trim(), ih)) else TextRaster.pages(s, iw, ih)
+        if (pages.all { it.isEmpty() }) return emptyList()
+        val frames = TextAnim.frames(pages, effect, iw, ih, speed) { if (color == RAINBOW) RAINBOW_COLORS[it % RAINBOW_COLORS.size] else color }
+        return border.around(frames, w, h, BORDER_COLORS[borderColor].second, speed)
+    }
+
     /** Rebuilds the animation and the preview after any change. */
     private fun updateText() {
         val s = textField.text.toString()
         val (w, h) = stripSize()
-        val pages = if (effect == TextAnim.Effect.SCROLL) listOf(TextRaster.line(s.trim(), h)) else TextRaster.pages(s, w, h)
-        val c = textColor
-        textFrames = if (pages.all { it.isEmpty() }) emptyList()
-            else TextAnim.frames(pages, effect, w, h, SPEEDS[speed].second) { if (c == RAINBOW) RAINBOW_COLORS[it % RAINBOW_COLORS.size] else c }
+        textFrames = textFrames(s, effect, textColor, border, borderColor, SPEEDS[speed].second)
         textPreview.play(textFrames, textPalette, w, h, TextAnim.DELAY_CS * 10L)
-        getPreferences(MODE_PRIVATE).edit().putString("text", s).putString("effect", effect.name).putInt("color", c).putInt("speed", speed).apply()
+        getPreferences(MODE_PRIVATE).edit().putString("text", s).putString("effect", effect.name).putInt("color", textColor).putInt("speed", speed)
+            .putString("border", border.name).putInt("borderColor", borderColor).apply()
     }
 
-    private fun uploadText(label: TextView, bar: ProgressBar) {
+    private fun uploadText() {
         hideKeyboard()
         if (textFrames.isEmpty()) return toast("Type some text first")
+        sendText(textFrames, "your text")
+    }
+
+    private fun sendText(frames: List<ByteArray>, title: String) {
         val (w, h) = stripSize()
-        val gif = Gif.encode(textFrames, textPalette, w, h, TextAnim.DELAY_CS)
-        send(gif, textFrames.size * TextAnim.DELAY_CS / 100, "your text", label, bar)
+        send(Gif.encode(frames, textPalette, w, h, TextAnim.DELAY_CS), frames.size * TextAnim.DELAY_CS / 100, title)
     }
 
     private fun hideKeyboard() {
-        textField.clearFocus()
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(textField.windowToken, 0)
+        root.requestFocus()                              // takes it from any text field
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken, 0)
     }
 
     // ---- music ----
@@ -755,36 +929,50 @@ class MainActivity : Activity(), LedLink.Listener {
         connectBtn = button("Connect") { onConnectClick() }
         col.addView(connectBtn, lp(top = 24))
         col.addView(button("🔎 Find strips") { onFindClick() }, lp(top = 8))
+        col.addView(tabSwitches(), lp(top = 24))
         infoText = text("", 13f, 0xFF8890B0.toInt())
         col.addView(infoText, lp(top = 24))
+        col.addView(text("LED Matrix ${packageManager.getPackageInfo(packageName, 0).versionName}", 15f, 0xFFB0B8E0.toInt()).apply {
+            gravity = Gravity.CENTER
+        }, lp(top = 16))
         return ScrollView(this).apply { addView(col) }
     }
 
     // ---- actions ----
 
-    private fun upload(m: Movie, label: TextView, bar: ProgressBar) {
+    private fun upload(m: Movie) {
         val gif = assets.open("gifs/${m.file}").use { it.readBytes() }
         val (w, h, seconds) = Loy.gifInfo(gif)
         val i = link.info
         if (i != null && !link.cool && (w != i.width || h != i.height)) return toast("This GIF is $w×$h, the strip is ${i.width}×${i.height}")
-        send(gif, seconds, m.title, label, bar)
+        send(gif, seconds, m.title)
     }
 
-    private fun send(gif: ByteArray, seconds: Int, title: String, label: TextView, bar: ProgressBar) {
+    private fun send(gif: ByteArray, seconds: Int, title: String) {
         if (link.state != LedLink.State.READY) return toast("Connect to the strip first")
-        if (busy) return
+        if (busy) return toast("Still sending the previous one")
         busy = true
-        progress = bar; progressText = label
-        bar.progress = 0; bar.visibility = View.VISIBLE
-        label.text = "Sending: $title"; label.visibility = View.VISIBLE
+        progressText.removeCallbacks(hideResult)
+        progress.isIndeterminate = true; progress.visibility = View.VISIBLE      // until the first part is confirmed
+        progressText.text = "Sending: $title"; progressText.visibility = View.VISIBLE
+        sending = title
         link.uploadGif(gif, 1, seconds) { ok ->
             busy = false
-            bar.visibility = View.GONE
-            label.text = if (ok) "✓ Now on the strip: $title" else "Sending failed – please try again"
+            progress.visibility = View.GONE
+            progressText.text = if (ok) "✓ Now on the strip: $title" else "Sending failed – please try again"
+            progressText.postDelayed(hideResult, 5000)
         }
     }
 
-    override fun onProgress(done: Int, total: Int) { progress.progress = done * 100 / total }
+    private var sending = ""
+    private val hideResult = Runnable { progressText.visibility = View.GONE }
+
+    override fun onProgress(done: Int, total: Int) {
+        val percent = done * 100 / total
+        progress.isIndeterminate = false; progress.progress = percent
+        progress.visibility = if (done < total) View.VISIBLE else View.GONE
+        if (busy) progressText.text = "Sending: $sending · $percent %"
+    }
 
     @SuppressLint("MissingPermission") // hasPermissions() is checked first
     private fun onConnectClick() {
@@ -857,7 +1045,7 @@ class MainActivity : Activity(), LedLink.Listener {
             draw.setSize(info.width, info.height)
             adaptToStrip()
             if (clip.isNotEmpty()) crop.setStrip(info.width, info.height)
-            updateText()
+            updateText(); signUpdates.forEach { it() }
             if (info.light in 1..15) lightBar.progress = info.light - 1
             infoText.text = info.text.split(",").let { p ->
                 "ID ${p.getOrNull(0) ?: "?"}\nModel ${p.getOrNull(1) ?: "?"}\nFirmware ${p.getOrNull(2) ?: "?"}"
@@ -900,6 +1088,9 @@ class MainActivity : Activity(), LedLink.Listener {
     private val textPalette = intArrayOf(0x000000) + palette.copyOf(TEXT_COLORS)
 
     companion object {
+        val TABS = listOf("🖌" to "Draw", "🎞️" to "GIFs", "🔤" to "Text", "🎵" to "Music", "⚙️" to "Settings")
+        val SETTINGS_TAB = TABS.lastIndex
+        val HIDEABLE = TABS.dropLast(1).map { it.second }
         const val REQ_PERM = 1
         const val REQ_BT = 2
         const val REQ_MIC = 3
@@ -916,6 +1107,9 @@ class MainActivity : Activity(), LedLink.Listener {
             "fire" to intArrayOf(0, 0xFF2000, 0xFF7A00, 0xFFD800, 0xFFFFFF),
             "candy" to intArrayOf(0, 0xA040FF, 0xFF40B0, 0x00B0FF, 0xFFD800),
         )
+        /** Names and indexes in the text palette. */
+        val BORDER_COLORS = listOf("white" to intArrayOf(9), "yellow" to intArrayOf(3), "red" to intArrayOf(1),
+            "green" to intArrayOf(4), "blue" to intArrayOf(5), "rainbow" to RAINBOW_COLORS)
         val SPEEDS = listOf("slow" to 0.6f, "normal" to 1f, "fast" to 1.7f)
     }
 }

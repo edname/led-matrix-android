@@ -1,13 +1,14 @@
-LED Matrix controls the cheap Bluetooth LED matrix panels and strips sold with the "LOY SPACE" app (BLE name starting with YS or TL, service FFF0) — without the vendor app, without an account and without internet.
+LED Matrix controls the cheap Bluetooth LED matrix panels and strips sold with the "LOY SPACE" app (BLE name starting with YS or TL) or the "CoolLED1248" app (BLE name CoolLEDU) — without the vendor app, without an account and without internet.
 
 <b>Features</b>
 <ul>
-<li><b>Draw live</b> with your finger: every pixel appears on the panel immediately. 10 colours, eraser, thick or thin brush, clear. Turn the phone sideways for a big full-screen canvas.</li>
+<li><b>Draw live</b> with your finger: every pixel appears on the panel immediately (on a CoolLEDU when you pause). 10 colours, eraser, thick or thin brush, clear. Turn the phone sideways for a big full-screen canvas.</li>
 <li><b>Colouring book</b>: white outlines of animals and things to colour in, with a one-tap fill tool.</li>
 <li><b>Live music</b>: the phone listens and the strip dances to it. Sound never leaves the phone.</li>
-<li><b>Animated text</b>: your own sign with six animations, looped by the strip.</li>
+<li><b>Animated text</b>: your own sign with six animations or always on, with a steady, running or blinking frame, looped by the strip.</li>
 <li><b>Your own photo, GIF or video</b>: choose a file, drag the frame over the part you want, check the preview and send it.</li>
 <li><b>GIFs</b>: upload a built-in animation (a Christmas bedtime story, a snowman's Christmas, a rainbow) with one tap; the panel keeps looping it after the phone disconnects.</li>
+<li><b>Store</b>: choose which built-in animations and ready-made signs you see; tabs you do not need can be hidden.</li>
 <li><b>Brightness</b> (1–15) and power on/off.</li>
 <li>Reads the panel size, model and firmware.</li>
 </ul>
@@ -16,6 +17,6 @@ LED Matrix controls the cheap Bluetooth LED matrix panels and strips sold with t
 The app has no internet permission. It talks only to the LED panel over Bluetooth Low Energy. The vendor app contacts servers in China, uploads your pictures and asks for many permissions; this app needs only the Bluetooth permission (on Android 10–11 the system calls it "location" because BLE scans require it).
 
 <b>Tested hardware</b>
-A 96×20 RGB panel, model EXYS-AS#CXB7VOICE4, firmware V2.9.1#V15. Other sizes should work for drawing; the built-in GIFs are 96×20.
+LOY SPACE: a 96×20 RGB panel, model EXYS-AS#CXB7VOICE4, firmware V2.9.1#V15. CoolLEDU: a 96×24 RGB panel, version 4. Other sizes should work for drawing; the built-in GIFs are 96×20.
 
-The protocol was reverse-engineered for interoperability and is documented in the source repository. This project is not affiliated with the panel's manufacturer or the LOY SPACE app.
+The protocol was reverse-engineered for interoperability and is documented in the source repository. This project is not affiliated with the panels' manufacturers or the LOY SPACE and CoolLED1248 apps.
