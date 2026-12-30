@@ -1,0 +1,1 @@
+Test version. New: CoolLEDU strips (sold with the CoolLED1248 app) work too – GIFs, photos, videos, text, drawing, music, brightness. "Find strips" on the Settings tab shows the strips nearby with their model and size before connecting.

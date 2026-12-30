@@ -30,6 +30,9 @@ over Bluetooth Low Energy.
   sparkle, scroll, blink); the strip keeps looping it without the phone.
 - **Colouring book**: white outlines (bear, puppy, cat, bunny, fish, flower, house, car, tree, snowman, heart, star)
   to colour in; the outlines cannot be painted over, and a fill tool colours a whole area with one tap.
+- **Two kinds of strips** (new, being tested in 0.8.0-beta): LOY SPACE and CoolLEDU (sold with the CoolLED1248 app, tried on
+  96×24). "Find strips" shows the model and size before connecting. A CoolLEDU shows drawings when you pause and has its
+  own five music styles. See [docs/protocol-coolled.md](docs/protocol-coolled.md).
 - **Your photo, GIF or video** (up to 10 s): drag a frame over the part you want, see the preview, send it to the strip.
   The picture is converted on the phone and goes nowhere else.
 - **GIFs**: upload a built-in animation to the panel with one tap; it keeps looping after the phone disconnects.

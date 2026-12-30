@@ -12,7 +12,6 @@ object Loy {
     const val CHAR_WRITE = "0000fff2-0000-1000-8000-00805f9b34fb"
     const val CHAR_NOTIFY = "0000fff1-0000-1000-8000-00805f9b34fb"
     const val CCCD = "00002902-0000-1000-8000-00805f9b34fb"
-    val NAME_PREFIXES = listOf("YS", "TL")
     const val WRITE_CHUNK = 180
     const val FLAGS_ACK = 0xC1
     const val TYPE_SET = 2

@@ -3,6 +3,7 @@ package io.github.edname.ledmatrix.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -46,6 +47,7 @@ import io.github.edname.ledmatrix.anim.TextAnim
 import io.github.edname.ledmatrix.anim.Visuals
 import io.github.edname.ledmatrix.audio.Mic
 import io.github.edname.ledmatrix.ble.LedLink
+import io.github.edname.ledmatrix.proto.CoolLed
 import io.github.edname.ledmatrix.proto.Loy
 import java.util.concurrent.Executors
 
@@ -60,6 +62,7 @@ class MainActivity : Activity(), LedLink.Listener {
     private lateinit var connectBtn: Button
     private lateinit var content: FrameLayout
     private lateinit var draw: DrawView
+    private lateinit var drawHint: TextView
     /** The upload progress of the page that started the current upload. */
     private lateinit var progress: ProgressBar
     private lateinit var progressText: TextView
@@ -240,8 +243,8 @@ class MainActivity : Activity(), LedLink.Listener {
 
     private fun drawPage(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
-        col.addView(text("Draw with your finger – the strip shows it right away. Turn the phone sideways for a big canvas.",
-            15f, 0xFFB0B8E0.toInt()))
+        drawHint = text("", 15f, 0xFFB0B8E0.toInt())
+        col.addView(drawHint)
         draw = DrawView(this).apply {
             onPixel = { x, y, c -> link.drawPixel(x, y, c) }
             // The remote control (or anything else) may have replaced the picture: restore it before a new stroke.
@@ -587,6 +590,10 @@ class MainActivity : Activity(), LedLink.Listener {
     private lateinit var musicInfo: TextView
     private var visual = Visuals.Kind.BARS
     private var theme = 0
+    /** For strips that draw the music themselves. */
+    @Volatile private var style = 1
+    private lateinit var styleRow: LinearLayout
+    private lateinit var visualsBox: LinearLayout
     private lateinit var visuals: Visuals
     private var visualsSize = 0 to 0
     private val mic by lazy { Mic(this) { s, dt -> onSound(s, dt) } }
@@ -598,6 +605,7 @@ class MainActivity : Activity(), LedLink.Listener {
         visual = Visuals.Kind.entries.firstOrNull { it.name == prefs.getString("visual", null) } ?: visual
         theme = prefs.getInt("theme", 0).coerceIn(0, THEMES.size - 1)
         sensitivity = prefs.getInt("sensitivity", 5).coerceIn(0, 10)
+        style = prefs.getInt("style", 1).coerceIn(1, CoolLed.STYLES)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
         col.addView(text("Play some music near the phone and the strip dances to it.", 15f, 0xFFB0B8E0.toInt()))
         musicPreview = FramesView(this)
@@ -607,6 +615,21 @@ class MainActivity : Activity(), LedLink.Listener {
         musicInfo = text("", 14f, 0xFFB0B8E0.toInt())
         col.addView(musicInfo, lp(top = 6))
 
+        styleRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        styleRow.addView(text("This strip draws the music in its own way. Choose a style:", 15f, 0xFFB0B8E0.toInt()))
+        val styleButtons = mutableListOf<Button>()
+        fun markStyle() = styleButtons.forEachIndexed { i, b -> b.background = round(if (i + 1 == style) accent else 0xFFB0BEC5.toInt()) }
+        val styles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (n in 1..CoolLed.STYLES) {
+            val b = button("$n") { style = n; prefs.edit().putInt("style", n).apply(); markStyle() }.apply { setPadding(0, 0, 0, 0) }
+            styleButtons += b
+            styles.addView(b, weight(54, if (n == 1) 0 else 4, if (n == CoolLed.STYLES) 0 else 4))
+        }
+        markStyle()
+        styleRow.addView(styles, lp(top = 8))
+        col.addView(styleRow, lp(top = 8))
+
+        visualsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val kindButtons = mutableListOf<Button>()
         fun mark() = kindButtons.forEachIndexed { i, b -> b.background = round(if (i == visual.ordinal) accent else 0xFFB0BEC5.toInt()) }
         Visuals.Kind.entries.chunked(4).forEach { part ->
@@ -617,14 +640,16 @@ class MainActivity : Activity(), LedLink.Listener {
                 kindButtons += b
                 r.addView(b, weight(54, if (k == 0) 0 else 4, if (k == 3) 0 else 4))
             }
-            col.addView(r, lp(top = 8))
+            visualsBox.addView(r, lp(top = 8))
         }
         mark()
         val themeBtn = button("Colours: ${THEMES[theme].first}", 0xFFFFD54F.toInt()) {}
         themeBtn.setOnClickListener {
             theme = (theme + 1) % THEMES.size; themeBtn.text = "Colours: ${THEMES[theme].first}"; prefs.edit().putInt("theme", theme).apply()
         }
-        col.addView(themeBtn, lp(top = 8))
+        visualsBox.addView(themeBtn, lp(top = 8))
+        col.addView(visualsBox)
+        adaptToStrip()
         col.addView(text("Sensitivity (raise it for quiet music)", 15f), lp(top = 16))
         col.addView(SeekBar(this).apply {
             max = 10; progress = sensitivity
@@ -637,6 +662,14 @@ class MainActivity : Activity(), LedLink.Listener {
         col.addView(text("The sound is only analysed on this phone. Nothing is recorded or sent.", 13f, 0xFF8890B0.toInt()), lp(top = 12))
         showMusicState()
         return ScrollView(this).apply { addView(col) }
+    }
+
+    /** Shows only what the connected strip can do. */
+    private fun adaptToStrip() {
+        styleRow.visibility = if (link.cool) View.VISIBLE else View.GONE
+        visualsBox.visibility = if (link.cool) View.GONE else View.VISIBLE
+        drawHint.text = "Draw with your finger – the strip shows it " + (if (link.cool) "when you pause" else "right away") +
+            ". Turn the phone sideways for a big canvas."
     }
 
     private fun showMusicState() {
@@ -663,7 +696,7 @@ class MainActivity : Activity(), LedLink.Listener {
         listening = false
         mic.stop()
         link.stopLive()
-        if (resume) link.play(1)
+        if (resume && !link.cool) link.play(1)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         showMusicState()
     }
@@ -687,10 +720,18 @@ class MainActivity : Activity(), LedLink.Listener {
         val size = stripSize()
         if (size != visualsSize) { visuals = Visuals(size.first, size.second); visualsSize = size }
         mic.spectrum.gateDb = -25f - 5f * sensitivity
-        val f = visuals.render(visual, s, dt)
+        val cool = link.cool
+        val f = visuals.render(if (cool) Visuals.Kind.BARS else visual, s, dt)
         val colors = THEMES[theme].second
-        val strip = IntArray(colors.size) { c -> colors[c].let { Loy.rgb(it shr 16 and 0xFF, it shr 8 and 0xFF, it and 0xFF) } }
-        link.showLive(IntArray(f.size) { strip[f[it].toInt()] })
+        if (cool) {
+            val per = s.bands.size / CoolLed.BANDS
+            link.showLevels(style, IntArray(CoolLed.BANDS) { b ->
+                ((b * per until (b + 1) * per).maxOf { s.bands[it] } * size.second).toInt().coerceIn(0, size.second)
+            })
+        } else {
+            val strip = IntArray(colors.size) { c -> colors[c].let { Loy.rgb(it shr 16 and 0xFF, it shr 8 and 0xFF, it and 0xFF) } }
+            link.showLive(IntArray(f.size) { strip[f[it].toInt()] })
+        }
         runOnUiThread { if (listening) musicPreview.show(f, colors, size.first, size.second) }
     }
 
@@ -713,6 +754,7 @@ class MainActivity : Activity(), LedLink.Listener {
         col.addView(row, lp(top = 24))
         connectBtn = button("Connect") { onConnectClick() }
         col.addView(connectBtn, lp(top = 24))
+        col.addView(button("🔎 Find strips") { onFindClick() }, lp(top = 8))
         infoText = text("", 13f, 0xFF8890B0.toInt())
         col.addView(infoText, lp(top = 24))
         return ScrollView(this).apply { addView(col) }
@@ -724,7 +766,7 @@ class MainActivity : Activity(), LedLink.Listener {
         val gif = assets.open("gifs/${m.file}").use { it.readBytes() }
         val (w, h, seconds) = Loy.gifInfo(gif)
         val i = link.info
-        if (i != null && (w != i.width || h != i.height)) return toast("This GIF is $w×$h, the strip is ${i.width}×${i.height}")
+        if (i != null && !link.cool && (w != i.width || h != i.height)) return toast("This GIF is $w×$h, the strip is ${i.width}×${i.height}")
         send(gif, seconds, m.title, label, bar)
     }
 
@@ -746,6 +788,7 @@ class MainActivity : Activity(), LedLink.Listener {
 
     @SuppressLint("MissingPermission") // hasPermissions() is checked first
     private fun onConnectClick() {
+        findAfterPermission = false
         when (link.state) {
             LedLink.State.IDLE -> when {
                 !hasPermissions() -> requestPermissions(neededPermissions(), REQ_PERM)
@@ -754,6 +797,51 @@ class MainActivity : Activity(), LedLink.Listener {
             }
             else -> link.stop()
         }
+    }
+
+    // ---- strips nearby ----
+
+    private var findAfterPermission = false
+
+    @SuppressLint("MissingPermission") // hasPermissions() is checked first
+    private fun onFindClick() {
+        findAfterPermission = true
+        when {
+            !hasPermissions() -> requestPermissions(neededPermissions(), REQ_PERM)
+            !link.bluetoothOn -> startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_BT)
+            else -> showFinder()
+        }
+    }
+
+    /** Bluetooth is ready: open the list if the user asked for it, otherwise connect to the usual strip. */
+    private fun bluetoothReady() = if (findAfterPermission) showFinder() else link.start()
+
+    private fun showFinder() {
+        findAfterPermission = false
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+        val hint = "Looking for strips… A strip is only visible while it is powered on and not connected to any phone."
+        list.addView(text(hint, 14f, 0xFFB0B8E0.toInt()))
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Strips nearby").setView(ScrollView(this).apply { addView(list) })
+            .setNegativeButton("Close", null).setOnDismissListener { link.stopFinding() }.show()
+        link.find { found ->
+            list.removeAllViews()
+            for (f in found) list.addView(stripRow(f) { dialog.dismiss(); link.connectTo(f) }, lp(top = 8))
+        }
+    }
+
+    private fun stripRow(f: LedLink.Found, onClick: () -> Unit): View {
+        val s = f.strip
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = round(card); setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { if (s.supported) onClick() else toast("${s.model} is recognised, but this app cannot control it yet") }
+        }
+        box.addView(text("${if (s.supported) "🟢" else "🟡"}  ${s.model}", 18f))
+        val about = listOfNotNull(s.size, s.colors?.label, s.version?.let { "version $it" }, f.seen).joinToString(" · ")
+        if (about.isNotEmpty()) box.addView(text(about, 14f, 0xFFB0B8E0.toInt()))
+        val signal = when { f.rssi >= -60 -> "strong"; f.rssi >= -75 -> "medium"; else -> "weak" }
+        box.addView(text("${s.name} · signal $signal" + if (s.supported) " · tap to connect" else " · not supported yet", 13f, 0xFF8890B0.toInt()))
+        return box
     }
 
     override fun onState(state: LedLink.State, name: String?, info: Loy.DevInfo?) {
@@ -767,6 +855,7 @@ class MainActivity : Activity(), LedLink.Listener {
         status.text = status.text.toString() + if (state == LedLink.State.IDLE) "  · tap to connect" else ""
         if (state == LedLink.State.READY && info != null) {
             draw.setSize(info.width, info.height)
+            adaptToStrip()
             if (clip.isNotEmpty()) crop.setStrip(info.width, info.height)
             updateText()
             if (info.light in 1..15) lightBar.progress = info.light - 1
@@ -797,13 +886,13 @@ class MainActivity : Activity(), LedLink.Listener {
         }
         if (code != REQ_PERM) return
         if (!hasPermissions()) return toast("Without the Bluetooth permission the strip cannot be found")
-        if (!link.bluetoothOn) startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_BT) else link.start()
+        if (!link.bluetoothOn) startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_BT) else bluetoothReady()
     }
 
     @Deprecated("Activity API")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(code, result, data)
-        if (code == REQ_BT && link.bluetoothOn) link.start()
+        if (code == REQ_BT && link.bluetoothOn) bluetoothReady()
         if (code == REQ_MEDIA && result == RESULT_OK) data?.data?.let { loadMedia(it) }
     }
 

@@ -18,8 +18,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.github.edname.ledmatrix.anim.GifReader
+import io.github.edname.ledmatrix.proto.CoolLed
 import io.github.edname.ledmatrix.proto.LiveDiff
 import io.github.edname.ledmatrix.proto.Loy
+import io.github.edname.ledmatrix.proto.Strip
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -27,7 +31,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 /**
- * BLE link to a LOY SPACE strip. All commands run one at a time on a single worker thread: a frame is split into
+ * BLE link to a strip: LOY SPACE, or CoolLEDU ([cool]), which has its own section below. All commands run one at a time on a single worker thread: a frame is split into
  * writes of ≤ 180 bytes (each waits for Android's write callback), then we wait for the strip's response with the
  * same SNO. Unsolicited device messages (TYPE 6) are only logged. MainActivity checks the runtime permissions.
  */
@@ -60,6 +64,12 @@ class LedLink(ctx: Context, private val listener: Listener) {
     @Volatile var state = State.IDLE; private set
     @Volatile var info: Loy.DevInfo? = null; private set
     @Volatile var deviceName: String? = null; private set
+    private var strip: Strip? = null
+    /**
+     * The connected strip is a CoolLEDU: it shows whole uploaded pictures only (no single pixels, so drawings appear
+     * after a short pause) and draws music levels in its own way.
+     */
+    @Volatile var cool = false; private set
 
     val bluetoothOn get() = adapter?.isEnabled == true
 
@@ -78,14 +88,12 @@ class LedLink(ctx: Context, private val listener: Listener) {
     private val scanCb = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, r: ScanResult) {
             if (state != State.SCANNING) return
-            val name = r.scanRecord?.deviceName ?: r.device.name ?: ""
-            val uuids = r.scanRecord?.serviceUuids?.map { it.uuid.toString().lowercase() } ?: emptyList()
-            if (Loy.NAME_PREFIXES.none { name.startsWith(it) } && Loy.SERVICE !in uuids) return
+            val strip = identify(r)?.takeIf { it.supported } ?: return
             // Prefer the strip we used last time during the first few seconds.
             val saved = prefs.getString("addr", null)
             if (saved != null && saved != r.device.address && System.currentTimeMillis() - scanStarted < 4000) return
             stopScan()
-            connect(r.device, name)
+            connect(r.device, strip)
         }
 
         override fun onScanFailed(errorCode: Int) { error("Scan failed ($errorCode)"); setState(State.IDLE) }
@@ -109,13 +117,65 @@ class LedLink(ctx: Context, private val listener: Listener) {
 
     private fun stopScan() { runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) } }
 
-    private fun connect(d: BluetoothDevice, name: String) {
-        deviceName = name
+    private fun identify(r: ScanResult): Strip? {
+        val maker = r.scanRecord?.manufacturerSpecificData
+        return Strip.identify(r.scanRecord?.deviceName ?: r.device.name, List(maker?.size() ?: 0) { maker!!.valueAt(it) })
+    }
+
+    // ---- list of strips nearby ----
+
+    /** [seen] is what the strip told us the last time we were connected to it (LOY strips do not advertise it). */
+    class Found(val strip: Strip, val rssi: Int, val seen: String?, internal val device: BluetoothDevice)
+
+    private var finder: ScanCallback? = null
+
+    /** Looks for strips of all known kinds without connecting; [onChange] gets the whole list, strongest signal first. */
+    fun find(onChange: (List<Found>) -> Unit) {
+        stopFinding()
+        val sc = adapter?.bluetoothLeScanner ?: return error("Bluetooth is off")
+        val all = LinkedHashMap<String, Found>()
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, r: ScanResult) {
+                val s = identify(r) ?: return
+                if (finder != this) return
+                val a = r.device.address
+                val old = all[a]
+                // Name and size may come in two packets: keep the more complete description.
+                val best = if (old?.strip?.size != null && s.size == null) old.strip else s
+                all[a] = Found(best, r.rssi, prefs.getString("seen-$a", null), r.device)
+                onChange(all.values.sortedByDescending { it.rssi })
+            }
+
+            override fun onScanFailed(errorCode: Int) = error("Scan failed ($errorCode)")
+        }
+        finder = cb
+        sc.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
+    }
+
+    fun stopFinding() {
+        finder?.let { runCatching { adapter?.bluetoothLeScanner?.stopScan(it) } }
+        finder = null
+    }
+
+    /** Leaves the current strip, if any, and connects to the chosen one. */
+    fun connectTo(f: Found) {
+        if (!f.strip.supported) return
+        stopFinding()
+        if (state != State.IDLE) stop()
+        info = null
+        connect(f.device, f.strip)
+    }
+
+    private fun connect(d: BluetoothDevice, s: Strip) {
+        strip = s; cool = s.isCoolLedU
+        coolAssembler = CoolLed.Assembler()
+        deviceName = s.name
         setState(State.CONNECTING)
         gatt = d.connectGatt(app, false, gattCb, BluetoothDevice.TRANSPORT_LE)
     }
 
     fun stop() {
+        stopFinding()
         stopScan()
         gatt?.let { runCatching { it.disconnect(); it.close() } }
         gatt = null; writeChar = null
@@ -135,8 +195,8 @@ class LedLink(ctx: Context, private val listener: Listener) {
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             val svc = g.getService(UUID.fromString(Loy.SERVICE))
-            if (svc == null) { error("Not a LOY strip (no FFF0 service)"); stop(); return }
-            writeChar = svc.getCharacteristic(UUID.fromString(Loy.CHAR_WRITE))
+            if (svc == null) { error("This strip answers differently than expected (no FFF0 service)"); stop(); return }
+            writeChar = svc.getCharacteristic(UUID.fromString(if (cool) CoolLed.CHAR else Loy.CHAR_WRITE))
             g.requestMtu(512)
         }
 
@@ -152,9 +212,12 @@ class LedLink(ctx: Context, private val listener: Listener) {
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             prefs.edit().putString("addr", g.device.address).apply()
             frames.clear()
+            if (cool) return worker.execute { coolHello() }
             worker.execute {
                 val r = send(Loy.getDevInfoAll(), Loy.TYPE_GET)
-                info = if (r != null) Loy.parseDevInfo(r.payload) else Loy.DevInfo()
+                val i = if (r != null) Loy.parseDevInfo(r.payload) else Loy.DevInfo()
+                info = i
+                if (r != null) prefs.edit().putString("seen-${g.device.address}", "${i.width}×${i.height} · ${i.text.split(",").getOrElse(1) { "" }}").apply()
                 send(Loy.timeSync())
                 setState(State.READY)
             }
@@ -174,6 +237,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
     }
 
     private fun onData(v: ByteArray) {
+        if (cool) { coolAssembler.feed(v).forEach { replies.offer(it) }; return }
         for (f in assembler.feed(v)) {
             if (f.isAck) frames.offer(f)
             else {
@@ -205,6 +269,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
         while (i < fr.size) {
             val part = fr.copyOfRange(i, minOf(fr.size, i + size))
             if (!write(part)) { Thread.sleep(30); if (!write(part)) return false }
+            if (cool) Thread.sleep(COOL_PACE_MS)
             i += size
         }
         return true
@@ -232,12 +297,12 @@ class LedLink(ctx: Context, private val listener: Listener) {
         worker.execute { if (send(payload)?.ok != true) error("The strip did not respond") }
     }
 
-    fun setLight(v: Int) { command(Loy.light(v)); info = info?.copy(light = v) }
-    fun setPower(on: Boolean) { command(Loy.power(on)); info = info?.copy(power = if (on) 1 else 0) }
+    fun setLight(v: Int) { if (cool) coolCommand(CoolLed.light(v)) else command(Loy.light(v)); info = info?.copy(light = v) }
+    fun setPower(on: Boolean) { if (cool) coolCommand(CoolLed.power(on)) else command(Loy.power(on)); info = info?.copy(power = if (on) 1 else 0) }
 
-    /** Free-draw mode and a black screen. */
+    /** Free-draw mode and a black screen. A CoolLEDU keeps its picture until the first stroke. */
     fun startDrawing() {
-        if (state != State.READY) return
+        if (state != State.READY || cool) return
         val w = info?.width ?: 96; val h = info?.height ?: 20
         lastDrawAt = System.currentTimeMillis(); interrupted = false
         worker.execute { send(Loy.drawMode); send(Loy.fillRect(0, 0, 0, w - 1, h - 1)) }
@@ -254,6 +319,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
      */
     fun resyncDrawing(pixels: IntArray, w: Int, h: Int) {
         if (state != State.READY) return
+        if (cool) { canvas = pixels.copyOf(); return }
         val now = System.currentTimeMillis()
         val due = interrupted || now - lastDrawAt > RESYNC_IDLE_MS
         lastDrawAt = now
@@ -271,6 +337,11 @@ class LedLink(ctx: Context, private val listener: Listener) {
 
     fun drawPixel(x: Int, y: Int, color: Int) {
         if (state != State.READY) return
+        if (cool) {
+            // From the strip's R-first order back to 0xRRGGBB.
+            canvas.let { val i = y * (info?.width ?: 0) + x; if (i in it.indices) it[i] = (color and 0xFF shl 16) or (color and 0xFF00) or (color shr 16 and 0xFF) }
+            return coolDrawSoon()
+        }
         lastDrawAt = System.currentTimeMillis()
         synchronized(pending) {
             pending.values.forEach { it.remove(x to y) }
@@ -298,6 +369,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
     /** Shows a whole new picture (e.g. a colouring-book outline) now. [pixels] are 0xRRGGBB, row by row. */
     fun sendPicture(pixels: IntArray, w: Int, h: Int) {
         if (state != State.READY) return
+        if (cool) { canvas = pixels.copyOf(); return coolDrawSoon() }
         synchronized(pending) { pending.clear() }
         lastDrawAt = System.currentTimeMillis(); interrupted = false
         worker.execute { send(Loy.drawMode); Loy.picture(pixels, w, h).forEach { send(it) } }
@@ -305,6 +377,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
 
     fun clearScreen() {
         if (state != State.READY) return
+        if (cool) { canvas.fill(0); return coolDrawSoon() }
         val w = info?.width ?: 96; val h = info?.height ?: 20
         synchronized(pending) { pending.clear() }
         worker.execute { send(Loy.fillRect(0, 0, 0, w - 1, h - 1)) }
@@ -313,6 +386,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
     /** Uploads a GIF ([seconds] long) to program slot [slot] and makes the strip loop it (pgm_play model 1). */
     fun uploadGif(gif: ByteArray, slot: Int = 1, seconds: Int = Loy.gifInfo(gif).third, done: (Boolean) -> Unit) {
         if (state != State.READY) return done(false)
+        if (cool) return coolUpload(gif, done)
         val w = info?.width ?: 96; val h = info?.height ?: 20
         worker.execute {
             val list = Loy.programFrames(Loy.gifProgram(gif, w, h, idPro = slot, timeSync = seconds), sno)
@@ -359,6 +433,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
         val run = ++liveRun
         livePicture = null; liveConfirmed = 0; interrupted = false
         gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        if (cool) { levels = null; return worker.execute { coolLiveStep(run) } }
         worker.execute {
             inFlight.clear(); window = LIVE_WINDOW; diff = LiveDiff(w, h)
             send(Loy.drawMode); liveEntered = System.currentTimeMillis()
@@ -371,7 +446,7 @@ class LedLink(ctx: Context, private val listener: Listener) {
 
     fun stopLive() {
         liveRun++
-        livePicture = null
+        livePicture = null; levels = null
         gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
     }
 
@@ -403,10 +478,135 @@ class LedLink(ctx: Context, private val listener: Listener) {
         if (f.ok) liveConfirmed++ else { diff?.lost(s.packet); window = 1 }
     }
 
-    fun play(slot: Int = 1) { if (state == State.READY) worker.execute { playSlot(slot) } }
+    /** Back to the last GIF, text or picture. */
+    fun play(slot: Int = 1) {
+        if (state != State.READY) return
+        if (cool) coolAgain() else worker.execute { playSlot(slot) }
+    }
+
+    // ---- CoolLEDU ----
+
+    private var coolAssembler = CoolLed.Assembler()
+    private val replies = LinkedBlockingQueue<ByteArray>()
+
+    /** Sends a command and waits for the answer to it, which starts with the same byte. Worker thread only. */
+    private fun ask(payload: ByteArray, timeoutMs: Long = 2000): ByteArray? {
+        replies.clear()
+        if (!writeFrame(CoolLed.frame(payload))) return null
+        val end = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val r = replies.poll(maxOf(0, end - System.currentTimeMillis()), TimeUnit.MILLISECONDS) ?: return null
+            if (r.isNotEmpty() && r[0] == payload[0]) return r
+        }
+    }
+
+    private fun coolCommand(payload: ByteArray) {
+        if (state == State.READY) worker.execute { if (ask(payload) == null) error("The strip did not respond") }
+    }
+
+    private fun coolHello() {
+        val s = strip ?: return
+        val i = (ask(CoolLed.getInfo()) ?: ask(CoolLed.getInfo()))?.let { CoolLed.parseInfo(it) }
+        info = Loy.DevInfo("${s.name},${s.model} ${s.size},version ${s.version}", s.width, s.height, i?.power ?: -1, i?.light ?: -1)
+        canvas = IntArray(s.width * s.height)
+        setState(State.READY)
+    }
+
+    /** Uploads programs one by one; the strip then plays them in turn. Worker thread only. */
+    private fun coolSend(list: List<CoolLed.Upload>, progress: Boolean): Boolean {
+        val total = list.sumOf { it.parts.size }
+        var done = 0
+        for (u in list) {
+            val r = ask(u.start, 5000) ?: ask(u.start, 5000) ?: return false
+            if (r.size != 2) return false
+            when (r[1].toInt()) {
+                1 -> done += u.parts.size                     // the strip still has exactly this program
+                0 -> for (p in u.parts) {
+                    fun ok(a: ByteArray?) = a != null && a.size == 5 && a[4].toInt() == 0
+                    if (!ok(ask(p, 5000)) && !ok(ask(p, 5000))) return false
+                    val n = ++done
+                    if (progress) main.post { listener.onProgress(n, total) }
+                }
+                else -> return false
+            }
+        }
+        return true
+    }
+
+    private fun lastGif() = File(app.filesDir, "last-coolledu.gif")
+
+    private fun coolUpload(gif: ByteArray, done: (Boolean) -> Unit) = worker.execute {
+        val ok = runCatching {
+            val g = GifReader(gif); val i = info!!
+            val frames = g.frames.map { GifReader.center(it, g.width, g.height, i.width, i.height) }
+            coolSend(CoolLed.show(frames, i.width, i.height, g.delays.sum() / g.delays.size), true)
+        }.onFailure { Log.w(TAG, "upload", it) }.getOrDefault(false)
+        if (ok) runCatching { lastGif().writeBytes(gif) }
+        main.post { done(ok) }
+    }
+
+    /** Drawings replace the stored programs, so the last GIF has to be sent again. */
+    private fun coolAgain() {
+        if (restoring) return
+        main.removeCallbacks(coolDraw); firstChange = 0
+        val gif = runCatching { lastGif().readBytes() }.getOrNull() ?: return error("Send a GIF or a text first")
+        restoring = true
+        error("Sending the last GIF again…")
+        coolUpload(gif) { ok -> restoring = false; error(if (ok) "The last GIF is back" else "Sending failed – please try again") }
+    }
+
+    // UI thread only:
+    private var restoring = false
+    private var canvas = IntArray(0)
+    private var firstChange = 0L
+
+    /** The picture goes out when the finger rests, or every [DRAW_MAX_MS] during a long stroke (each takes about 0.5 s). */
+    private fun coolDrawSoon() {
+        val now = System.currentTimeMillis()
+        if (firstChange == 0L) firstChange = now
+        main.removeCallbacks(coolDraw)
+        main.postDelayed(coolDraw, minOf(DRAW_PAUSE_MS, maxOf(0, firstChange + DRAW_MAX_MS - now)))
+    }
+
+    @Volatile private var drawQueued = false
+    private val coolDraw = object : Runnable {
+        override fun run() {
+            if (state != State.READY || !cool) return
+            if (drawQueued) { main.postDelayed(this, 100); return }
+            firstChange = 0
+            val i = info ?: return
+            val px = canvas.copyOf()
+            drawQueued = true
+            worker.execute {
+                val ok = runCatching { coolSend(CoolLed.show(listOf(px), i.width, i.height, 1000), false) }.getOrDefault(false)
+                drawQueued = false
+                if (!ok && state == State.READY) error("The strip did not take the drawing")
+            }
+        }
+    }
+
+    private class Levels(val style: Int, val values: IntArray)
+    @Volatile private var levels: Levels? = null
+
+    /** Music for a CoolLEDU: [CoolLed.BANDS] levels, 0..height, drawn by the strip in one of its styles. Never blocks. */
+    fun showLevels(style: Int, values: IntArray) { levels = Levels(style, values) }
+
+    /** Like [liveStep]; the strip does not answer, so the pace is fixed. */
+    private fun coolLiveStep(run: Int) {
+        if (run != liveRun || state != State.READY) return
+        val l = levels
+        if (l != null && writeFrame(CoolLed.frame(CoolLed.music(l.style, l.values)))) { levels = null; liveConfirmed++ }
+        Thread.sleep(LEVELS_PAUSE_MS)
+        worker.execute { coolLiveStep(run) }
+    }
 
     companion object {
         const val TAG = "LedLink"
+        /** Between writes to a CoolLEDU, as in the vendor app. */
+        const val COOL_PACE_MS = 15L
+        const val DRAW_PAUSE_MS = 400L
+        const val DRAW_MAX_MS = 2000L
+        const val LEVELS_PAUSE_MS = 35L
         /** A new stroke after this long without drawing re-sends the whole picture (see [resyncDrawing]). */
         const val RESYNC_IDLE_MS = 2500L
         /** The vendor app's sliding window (swnd_max). */
